@@ -19,12 +19,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -183,6 +185,15 @@ private fun WorkoutContent(
 ) {
     var showEffortMetrics by rememberSaveable { mutableStateOf(false) }
     var planSummaryExpanded by rememberSaveable { mutableStateOf(true) }
+    var sessionNotesText by rememberSaveable(session.id) { mutableStateOf(session.notes.orEmpty()) }
+    var isSessionNotesFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(session.notes) {
+        val formatted = session.notes.orEmpty()
+        if (!isSessionNotesFocused && formatted != sessionNotesText) {
+            sessionNotesText = formatted
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -210,11 +221,16 @@ private fun WorkoutContent(
         }
         item {
             OutlinedTextField(
-                value = session.notes.orEmpty(),
-                onValueChange = onSessionNotesChanged,
+                value = sessionNotesText,
+                onValueChange = {
+                    sessionNotesText = it
+                    onSessionNotesChanged(it)
+                },
                 label = { Text("Session notes") },
                 enabled = !isReadOnly,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isSessionNotesFocused = it.isFocused },
             )
         }
         if (!isReadOnly) {
@@ -236,6 +252,16 @@ private fun WorkoutContent(
                 showEffortMetrics = isReadOnly || showEffortMetrics,
             )
         }
+        if (!isReadOnly) {
+            item {
+                Button(
+                    onClick = onFinish,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Finish workout")
+                }
+            }
+        }
     }
 }
 
@@ -252,6 +278,16 @@ private fun WorkoutExerciseCard(
     onExerciseNotesChanged: (String?) -> Unit,
     showEffortMetrics: Boolean,
 ) {
+    var exerciseNotesText by rememberSaveable(exercise.id) { mutableStateOf(exercise.notes.orEmpty()) }
+    var isExerciseNotesFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(exercise.notes) {
+        val formatted = exercise.notes.orEmpty()
+        if (!isExerciseNotesFocused && formatted != exerciseNotesText) {
+            exerciseNotesText = formatted
+        }
+    }
+
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -286,11 +322,16 @@ private fun WorkoutExerciseCard(
                 }
             }
             OutlinedTextField(
-                value = exercise.notes.orEmpty(),
-                onValueChange = onExerciseNotesChanged,
+                value = exerciseNotesText,
+                onValueChange = {
+                    exerciseNotesText = it
+                    onExerciseNotesChanged(it)
+                },
                 enabled = !isReadOnly,
                 label = { Text("Exercise notes") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isExerciseNotesFocused = it.isFocused },
             )
             exercise.sets.forEach { set ->
                 SetEditorRow(
@@ -325,6 +366,50 @@ private fun SetEditorRow(
     onChanged: (ActiveSessionSet) -> Unit,
     onRemove: () -> Unit,
 ) {
+    var loadText by rememberSaveable(set.id, unitPreference) { mutableStateOf(formatWeightInput(set.externalLoadKg, unitPreference)) }
+    var bodyweightText by rememberSaveable(set.id, unitPreference) { mutableStateOf(formatWeightInput(set.bodyweightKgSnapshot, unitPreference)) }
+    var repsText by rememberSaveable(set.id) { mutableStateOf(set.actualReps?.toString().orEmpty()) }
+    var durationText by rememberSaveable(set.id) { mutableStateOf(set.actualDurationSeconds?.toString().orEmpty()) }
+    var rpeText by rememberSaveable(set.id) { mutableStateOf(set.rpe?.toString().orEmpty()) }
+    var rirText by rememberSaveable(set.id) { mutableStateOf(set.rir?.toString().orEmpty()) }
+    var noteText by rememberSaveable(set.id) { mutableStateOf(set.note.orEmpty()) }
+    var isLoadFocused by remember { mutableStateOf(false) }
+    var isBodyweightFocused by remember { mutableStateOf(false) }
+    var isRepsFocused by remember { mutableStateOf(false) }
+    var isDurationFocused by remember { mutableStateOf(false) }
+    var isRpeFocused by remember { mutableStateOf(false) }
+    var isRirFocused by remember { mutableStateOf(false) }
+    var isNoteFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(set.externalLoadKg, unitPreference) {
+        val formatted = formatWeightInput(set.externalLoadKg, unitPreference)
+        if (!isLoadFocused && formatted != loadText) loadText = formatted
+    }
+    LaunchedEffect(set.bodyweightKgSnapshot, unitPreference) {
+        val formatted = formatWeightInput(set.bodyweightKgSnapshot, unitPreference)
+        if (!isBodyweightFocused && formatted != bodyweightText) bodyweightText = formatted
+    }
+    LaunchedEffect(set.actualReps) {
+        val formatted = set.actualReps?.toString().orEmpty()
+        if (!isRepsFocused && formatted != repsText) repsText = formatted
+    }
+    LaunchedEffect(set.actualDurationSeconds) {
+        val formatted = set.actualDurationSeconds?.toString().orEmpty()
+        if (!isDurationFocused && formatted != durationText) durationText = formatted
+    }
+    LaunchedEffect(set.rpe) {
+        val formatted = set.rpe?.toString().orEmpty()
+        if (!isRpeFocused && formatted != rpeText) rpeText = formatted
+    }
+    LaunchedEffect(set.rir) {
+        val formatted = set.rir?.toString().orEmpty()
+        if (!isRirFocused && formatted != rirText) rirText = formatted
+    }
+    LaunchedEffect(set.note) {
+        val formatted = set.note.orEmpty()
+        if (!isNoteFocused && formatted != noteText) noteText = formatted
+    }
+
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -343,63 +428,98 @@ private fun SetEditorRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (trackingType != TrackingType.REPS_ONLY) {
                         OutlinedTextField(
-                            value = formatWeightInput(set.externalLoadKg, unitPreference),
-                            onValueChange = { onChanged(set.copy(externalLoadKg = parseWeightInput(it, unitPreference))) },
+                            value = loadText,
+                            onValueChange = {
+                                loadText = it
+                                onChanged(set.copy(externalLoadKg = parseWeightInput(it, unitPreference)))
+                            },
                             enabled = !isReadOnly,
                             label = { Text(if (equipmentBaseWeightKg != null) "Plate/load ${unitLabel(unitPreference)}" else "Load ${unitLabel(unitPreference)}") },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { isLoadFocused = it.isFocused },
                         )
                     }
                     if (trackingType == TrackingType.BODYWEIGHT_LOAD) {
                         OutlinedTextField(
-                            value = formatWeightInput(set.bodyweightKgSnapshot, unitPreference),
-                            onValueChange = { onChanged(set.copy(bodyweightKgSnapshot = parseWeightInput(it, unitPreference))) },
+                            value = bodyweightText,
+                            onValueChange = {
+                                bodyweightText = it
+                                onChanged(set.copy(bodyweightKgSnapshot = parseWeightInput(it, unitPreference)))
+                            },
                             enabled = !isReadOnly,
                             label = { Text("BW ${unitLabel(unitPreference)}") },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { isBodyweightFocused = it.isFocused },
                         )
                     }
                     OutlinedTextField(
-                        value = set.actualReps?.toString().orEmpty(),
-                        onValueChange = { onChanged(set.copy(actualReps = it.toIntOrNull())) },
+                        value = repsText,
+                        onValueChange = {
+                            repsText = it
+                            onChanged(set.copy(actualReps = it.toIntOrNull()))
+                        },
                         enabled = !isReadOnly,
                         label = { Text("Reps") },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { isRepsFocused = it.isFocused },
                     )
                 }
             } else {
                 OutlinedTextField(
-                    value = set.actualDurationSeconds?.toString().orEmpty(),
-                    onValueChange = { onChanged(set.copy(actualDurationSeconds = it.toIntOrNull())) },
+                    value = durationText,
+                    onValueChange = {
+                        durationText = it
+                        onChanged(set.copy(actualDurationSeconds = it.toIntOrNull()))
+                    },
                     enabled = !isReadOnly,
                     label = { Text("Duration sec") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isDurationFocused = it.isFocused },
                 )
             }
             if (showEffortMetrics) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = set.rpe?.toString().orEmpty(),
-                        onValueChange = { onChanged(set.copy(rpe = it.toDoubleOrNull())) },
+                        value = rpeText,
+                        onValueChange = {
+                            rpeText = it
+                            onChanged(set.copy(rpe = it.toDoubleOrNull()))
+                        },
                         enabled = !isReadOnly,
                         label = { Text("RPE") },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { isRpeFocused = it.isFocused },
                     )
                     OutlinedTextField(
-                        value = set.rir?.toString().orEmpty(),
-                        onValueChange = { onChanged(set.copy(rir = it.toIntOrNull())) },
+                        value = rirText,
+                        onValueChange = {
+                            rirText = it
+                            onChanged(set.copy(rir = it.toIntOrNull()))
+                        },
                         enabled = !isReadOnly,
                         label = { Text("RIR") },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { isRirFocused = it.isFocused },
                     )
                 }
             }
             OutlinedTextField(
-                value = set.note.orEmpty(),
-                onValueChange = { onChanged(set.copy(note = it)) },
+                value = noteText,
+                onValueChange = {
+                    noteText = it
+                    onChanged(set.copy(note = it))
+                },
                 enabled = !isReadOnly,
                 label = { Text("Set note") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isNoteFocused = it.isFocused },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Checkbox(
