@@ -1,0 +1,92 @@
+{
+  "equipment": [
+    { "name": "Barbell", "baseWeightKg": 20.0 },
+    { "name": "Dumbbells" },
+    { "name": "Landmine" },
+    { "name": "Pull-Up Bar" }
+  ],
+  "exercises": [
+    { "name": "Barbell Bench Press", "equipment": "Barbell", "category": "Chest", "trackingType": "WEIGHT_REPS" },
+    { "name": "Landmine Shoulder Press", "equipment": "Landmine", "category": "Shoulders", "trackingType": "WEIGHT_REPS" },
+    { "name": "Incline Dumbbell Press", "equipment": "Dumbbells", "category": "Chest", "trackingType": "WEIGHT_REPS" },
+    { "name": "Lateral Raises", "equipment": "Dumbbells", "category": "Shoulders", "trackingType": "WEIGHT_REPS" },
+    { "name": "Pull-Ups", "equipment": "Pull-Up Bar", "category": "Back", "trackingType": "BODYWEIGHT_LOAD", "isBodyweight": true },
+    { "name": "Overhead Triceps Extensions", "equipment": "Dumbbells", "category": "Arms", "trackingType": "WEIGHT_REPS" },
+    { "name": "Barbell Back Squat", "equipment": "Barbell", "category": "Legs", "trackingType": "WEIGHT_REPS" },
+    { "name": "Romanian Deadlift", "equipment": "Barbell", "category": "Posterior Chain", "trackingType": "WEIGHT_REPS" },
+    { "name": "Landmine Thruster", "equipment": "Landmine", "category": "Legs", "trackingType": "WEIGHT_REPS" },
+    { "name": "Walking Lunges", "equipment": "Dumbbells", "category": "Legs", "trackingType": "WEIGHT_REPS", "isUnilateral": true, "limbMode": "PER_SIDE" },
+    { "name": "Standing Calf Raises", "equipment": "Barbell", "category": "Calves", "trackingType": "WEIGHT_REPS" },
+    { "name": "Hanging Leg Raises", "equipment": "Pull-Up Bar", "category": "Core", "trackingType": "REPS_ONLY", "isBodyweight": true },
+    { "name": "Barbell Bent-Over Row", "equipment": "Barbell", "category": "Back", "trackingType": "WEIGHT_REPS" },
+    { "name": "Landmine Row", "equipment": "Landmine", "category": "Back", "trackingType": "WEIGHT_REPS" },
+    { "name": "Chin-Ups", "equipment": "Pull-Up Bar", "category": "Back", "trackingType": "BODYWEIGHT_LOAD", "isBodyweight": true },
+    { "name": "Dumbbell Hammer Curls", "equipment": "Dumbbells", "category": "Arms", "trackingType": "WEIGHT_REPS" },
+    { "name": "Rear Delt Dumbbell Rows", "equipment": "Dumbbells", "category": "Back", "trackingType": "WEIGHT_REPS" },
+    { "name": "L-Sit Hold", "equipment": "Pull-Up Bar", "category": "Core", "trackingType": "DURATION", "isBodyweight": true },
+    { "name": "Deadlift", "equipment": "Barbell", "category": "Posterior Chain", "trackingType": "WEIGHT_REPS" },
+    { "name": "Landmine Goblet Squat", "equipment": "Landmine", "category": "Legs", "trackingType": "WEIGHT_REPS" },
+    { "name": "Bulgarian Split Squats", "equipment": "Dumbbells", "category": "Legs", "trackingType": "WEIGHT_REPS", "isUnilateral": true, "limbMode": "PER_SIDE" },
+    { "name": "Good Mornings", "equipment": "Barbell", "category": "Posterior Chain", "trackingType": "WEIGHT_REPS" },
+    { "name": "Calf Raises", "equipment": "Barbell", "category": "Calves", "trackingType": "WEIGHT_REPS" },
+    { "name": "Landmine Rotations", "equipment": "Landmine", "category": "Core", "trackingType": "WEIGHT_REPS", "isUnilateral": true, "limbMode": "PER_SIDE" }
+  ],
+  "templates": [
+    {
+      "name": "Day 1",
+      "dayCode": "Day 1",
+      "focusName": "Upper A",
+      "sortOrder": 1,
+      "exercises": [
+        { "exercise": "Barbell Bench Press", "equipment": "Barbell", "prescribedSets": 4, "prescribedRepText": "6-8", "prescribedMinReps": 6, "prescribedMaxReps": 8 },
+        { "exercise": "Landmine Shoulder Press", "equipment": "Landmine", "prescribedSets": 3, "prescribedRepText": "8-10", "prescribedMinReps": 8, "prescribedMaxReps": 10 },
+        { "exercise": "Incline Dumbbell Press", "equipment": "Dumbbells", "prescribedSets": 3, "prescribedRepText": "10-12", "prescribedMinReps": 10, "prescribedMaxReps": 12 },
+        { "exercise": "Lateral Raises", "equipment": "Dumbbells", "prescribedSets": 3, "prescribedRepText": "12-15", "prescribedMinReps": 12, "prescribedMaxReps": 15 },
+        { "exercise": "Pull-Ups", "equipment": "Pull-Up Bar", "prescribedSets": 3, "prescribedRepText": "To failure", "trackingType": "BODYWEIGHT_LOAD" },
+        { "exercise": "Overhead Triceps Extensions", "equipment": "Dumbbells", "prescribedSets": 3, "prescribedRepText": "10-12", "prescribedMinReps": 10, "prescribedMaxReps": 12 }
+      ]
+    },
+    {
+      "name": "Day 2",
+      "dayCode": "Day 2",
+      "focusName": "Lower A",
+      "sortOrder": 2,
+      "exercises": [
+        { "exercise": "Barbell Back Squat", "equipment": "Barbell", "prescribedSets": 4, "prescribedRepText": "5-8", "prescribedMinReps": 5, "prescribedMaxReps": 8 },
+        { "exercise": "Romanian Deadlift", "equipment": "Barbell", "prescribedSets": 3, "prescribedRepText": "8-10", "prescribedMinReps": 8, "prescribedMaxReps": 10 },
+        { "exercise": "Landmine Thruster", "equipment": "Landmine", "prescribedSets": 3, "prescribedRepText": "10", "prescribedMinReps": 10, "prescribedMaxReps": 10 },
+        { "exercise": "Walking Lunges", "equipment": "Dumbbells", "prescribedSets": 2, "prescribedRepText": "12 / leg", "prescribedMinReps": 12, "prescribedMaxReps": 12, "limbMode": "PER_SIDE" },
+        { "exercise": "Standing Calf Raises", "equipment": "Barbell", "prescribedSets": 3, "prescribedRepText": "15-20", "prescribedMinReps": 15, "prescribedMaxReps": 20 },
+        { "exercise": "Hanging Leg Raises", "equipment": "Pull-Up Bar", "prescribedSets": 3, "prescribedRepText": "10", "prescribedMinReps": 10, "prescribedMaxReps": 10, "trackingType": "REPS_ONLY" }
+      ]
+    },
+    {
+      "name": "Day 4",
+      "dayCode": "Day 4",
+      "focusName": "Upper B",
+      "sortOrder": 4,
+      "exercises": [
+        { "exercise": "Barbell Bent-Over Row", "equipment": "Barbell", "prescribedSets": 4, "prescribedRepText": "6-8", "prescribedMinReps": 6, "prescribedMaxReps": 8 },
+        { "exercise": "Landmine Row", "equipment": "Landmine", "prescribedSets": 3, "prescribedRepText": "8-10", "prescribedMinReps": 8, "prescribedMaxReps": 10 },
+        { "exercise": "Chin-Ups", "equipment": "Pull-Up Bar", "prescribedSets": 3, "prescribedRepText": "To max", "trackingType": "BODYWEIGHT_LOAD" },
+        { "exercise": "Dumbbell Hammer Curls", "equipment": "Dumbbells", "prescribedSets": 3, "prescribedRepText": "10-12", "prescribedMinReps": 10, "prescribedMaxReps": 12 },
+        { "exercise": "Rear Delt Dumbbell Rows", "equipment": "Dumbbells", "prescribedSets": 3, "prescribedRepText": "12-15", "prescribedMinReps": 12, "prescribedMaxReps": 15 },
+        { "exercise": "L-Sit Hold", "equipment": "Pull-Up Bar", "prescribedSets": 3, "prescribedRepText": "10-30 sec", "trackingType": "DURATION" }
+      ]
+    },
+    {
+      "name": "Day 5",
+      "dayCode": "Day 5",
+      "focusName": "Lower B",
+      "sortOrder": 5,
+      "exercises": [
+        { "exercise": "Deadlift", "equipment": "Barbell", "prescribedSets": 4, "prescribedRepText": "5", "prescribedMinReps": 5, "prescribedMaxReps": 5 },
+        { "exercise": "Landmine Goblet Squat", "equipment": "Landmine", "prescribedSets": 3, "prescribedRepText": "8", "prescribedMinReps": 8, "prescribedMaxReps": 8 },
+        { "exercise": "Bulgarian Split Squats", "equipment": "Dumbbells", "prescribedSets": 3, "prescribedRepText": "10 / leg", "prescribedMinReps": 10, "prescribedMaxReps": 10, "limbMode": "PER_SIDE" },
+        { "exercise": "Good Mornings", "equipment": "Barbell", "prescribedSets": 3, "prescribedRepText": "10", "prescribedMinReps": 10, "prescribedMaxReps": 10 },
+        { "exercise": "Calf Raises", "equipment": "Barbell", "prescribedSets": 3, "prescribedRepText": "15-20", "prescribedMinReps": 15, "prescribedMaxReps": 20 },
+        { "exercise": "Landmine Rotations", "equipment": "Landmine", "prescribedSets": 3, "prescribedRepText": "12 / side", "prescribedMinReps": 12, "prescribedMaxReps": 12, "limbMode": "PER_SIDE" }
+      ]
+    }
+  ]
+}
