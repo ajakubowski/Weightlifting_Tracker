@@ -9,6 +9,7 @@ import com.codex.weightliftingtracker.analytics.estimatedOneRepMaxKg
 import com.codex.weightliftingtracker.analytics.estimatedOneRepTrendForExercise
 import com.codex.weightliftingtracker.analytics.normalizeName
 import com.codex.weightliftingtracker.analytics.rangeStart
+import com.codex.weightliftingtracker.analytics.trackedWeightKg
 import com.codex.weightliftingtracker.analytics.totalExternalWeightKg
 import com.codex.weightliftingtracker.analytics.weeklyVolumeTrend
 import com.codex.weightliftingtracker.analytics.workoutCountTrend
@@ -339,6 +340,7 @@ class ExerciseRepositoryImpl(
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SessionRepositoryImpl(
     private val database: TrackerDatabase,
+    private val libraryDao: LibraryDao,
     private val templateDao: TemplateDao,
     private val sessionDao: SessionDao,
 ) : SessionRepository {
@@ -417,6 +419,62 @@ class SessionRepositoryImpl(
             }
             sessionDao.insertSessionSets(sessionSets)
             sessionId
+        }
+    }
+
+    override suspend fun addExercise(sessionId: Long, exerciseId: Long) {
+        val session = sessionDao.getSession(sessionId) ?: return
+        if (session.status != WorkoutStatus.ACTIVE) return
+
+        val exercise = libraryDao.getExerciseRowById(exerciseId) ?: return
+        val defaultRepText = when (exercise.trackingType) {
+            com.codex.weightliftingtracker.domain.model.TrackingType.DURATION -> "30 sec"
+            else -> "8-10"
+        }
+        val prescribedSets = 3
+        val latestBodyweight = if (exercise.trackingType == com.codex.weightliftingtracker.domain.model.TrackingType.BODYWEIGHT_LOAD) {
+            sessionDao.getLatestBodyMetric()?.bodyweightKg
+        } else {
+            null
+        }
+
+        database.withTransaction {
+            val sessionExerciseId = sessionDao.insertSessionExercises(
+                listOf(
+                    SessionExerciseEntity(
+                        workoutSessionId = sessionId,
+                        exerciseId = exercise.id,
+                        exerciseName = exercise.name,
+                        equipmentName = exercise.equipmentName,
+                        equipmentBaseWeightKg = exercise.equipmentBaseWeightKg,
+                        trackingType = exercise.trackingType,
+                        limbMode = exercise.limbMode,
+                        sortOrder = sessionDao.getMaxExerciseSortOrder(sessionId) + 1,
+                        prescribedSets = prescribedSets,
+                        prescribedRepText = defaultRepText,
+                        notes = null,
+                    ),
+                ),
+            ).first()
+            sessionDao.insertSessionSets(
+                (1..prescribedSets).map { setNumber ->
+                    SessionSetEntity(
+                        sessionExerciseId = sessionExerciseId,
+                        setIndex = setNumber,
+                        targetRepsText = defaultRepText,
+                        externalLoadKg = null,
+                        bodyweightKgSnapshot = latestBodyweight,
+                        actualReps = null,
+                        actualDurationSeconds = null,
+                        rpe = null,
+                        rir = null,
+                        completed = false,
+                        isWarmup = false,
+                        performedSideCount = if (exercise.limbMode == com.codex.weightliftingtracker.domain.model.LimbMode.PER_SIDE) 2 else 1,
+                        note = null,
+                    )
+                },
+            )
         }
     }
 
@@ -530,6 +588,7 @@ class SessionRepositoryImpl(
                             PreviousPerformanceSet(
                                 externalLoadKg = it.externalLoadKg,
                                 equipmentBaseWeightKg = previousRow.equipmentBaseWeightKg,
+                                bodyweightKgSnapshot = it.bodyweightKgSnapshot,
                                 reps = it.actualReps,
                             )
                         }
@@ -538,6 +597,27 @@ class SessionRepositoryImpl(
                         sets = previousSets,
                     )
                 }
+                val historicalMetrics = sessionDao.getExerciseMetrics(first.exerciseId)
+                val lastLoggedWeightKg = previous?.sets
+                    ?.mapNotNull {
+                        trackedWeightKg(
+                            trackingType = first.trackingType,
+                            externalLoadKg = it.externalLoadKg,
+                            equipmentBaseWeightKg = it.equipmentBaseWeightKg,
+                            bodyweightKgSnapshot = it.bodyweightKgSnapshot,
+                        )
+                    }
+                    ?.lastOrNull()
+                val maxLoggedWeightKg = historicalMetrics
+                    .mapNotNull {
+                        trackedWeightKg(
+                            trackingType = it.trackingType,
+                            externalLoadKg = it.externalLoadKg,
+                            equipmentBaseWeightKg = it.equipmentBaseWeightKg,
+                            bodyweightKgSnapshot = it.bodyweightKgSnapshot,
+                        )
+                    }
+                    .maxOrNull()
                 ActiveSessionExercise(
                     id = first.sessionExerciseId,
                     exerciseId = first.exerciseId,
@@ -551,6 +631,8 @@ class SessionRepositoryImpl(
                     prescribedRepText = first.prescribedRepText,
                     notes = first.sessionExerciseNotes,
                     previousPerformance = previous,
+                    lastLoggedWeightKg = lastLoggedWeightKg,
+                    maxLoggedWeightKg = maxLoggedWeightKg,
                     sets = group.filter { it.sessionSetId != null }.map { row ->
                         ActiveSessionSet(
                             id = row.sessionSetId ?: 0,
@@ -576,6 +658,11 @@ class SessionRepositoryImpl(
             focusName = header.focusName,
             startedAt = header.startedAt,
             notes = header.notes,
+            plannedExerciseCount = if (header.status == WorkoutStatus.ACTIVE && header.workoutTemplateId != null) {
+                templateDao.getTemplateExercises(header.workoutTemplateId).size
+            } else {
+                exercises.size
+            },
             exercises = exercises,
         )
     }

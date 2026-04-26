@@ -183,3 +183,22 @@ fun totalExternalWeightKg(
     externalLoadKg: Double?,
     equipmentBaseWeightKg: Double?,
 ): Double = (externalLoadKg ?: 0.0) + (equipmentBaseWeightKg ?: 0.0)
+
+fun trackedWeightKg(
+    trackingType: TrackingType,
+    externalLoadKg: Double?,
+    equipmentBaseWeightKg: Double?,
+    bodyweightKgSnapshot: Double?,
+): Double? = when (trackingType) {
+    TrackingType.WEIGHT_REPS -> {
+        if (externalLoadKg == null && equipmentBaseWeightKg == null) null
+        else totalExternalWeightKg(externalLoadKg, equipmentBaseWeightKg)
+    }
+    TrackingType.BODYWEIGHT_LOAD -> {
+        val total = (bodyweightKgSnapshot ?: 0.0) + totalExternalWeightKg(externalLoadKg, equipmentBaseWeightKg)
+        total.takeIf { it > 0.0 }
+    }
+    TrackingType.REPS_ONLY,
+    TrackingType.DURATION,
+    -> null
+}

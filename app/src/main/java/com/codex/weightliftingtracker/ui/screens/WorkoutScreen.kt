@@ -1,11 +1,20 @@
 package com.codex.weightliftingtracker.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -28,6 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -35,6 +47,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.codex.weightliftingtracker.analytics.trackedWeightKg
 import com.codex.weightliftingtracker.analytics.totalExternalWeightKg
 import com.codex.weightliftingtracker.di.AppContainer
 import com.codex.weightliftingtracker.domain.model.ActiveSession
@@ -43,7 +56,10 @@ import com.codex.weightliftingtracker.domain.model.ActiveSessionSet
 import com.codex.weightliftingtracker.domain.model.PreviousPerformance
 import com.codex.weightliftingtracker.domain.model.TrackingType
 import com.codex.weightliftingtracker.domain.model.UnitPreference
+import com.codex.weightliftingtracker.ui.components.EquipmentEditorDialog
 import com.codex.weightliftingtracker.ui.components.EmptyState
+import com.codex.weightliftingtracker.ui.components.ExerciseEditorDialog
+import com.codex.weightliftingtracker.ui.components.ExercisePickerDialog
 import com.codex.weightliftingtracker.ui.components.LabeledValueRow
 import com.codex.weightliftingtracker.ui.components.Pill
 import com.codex.weightliftingtracker.ui.components.SectionHeader
@@ -62,9 +78,23 @@ class WorkoutViewModel(
 ) : ViewModel() {
     val session = container.sessionRepository.observeSession(sessionId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val exerciseLibrary = container.exerciseRepository.observeExercises(includeArchived = false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val equipmentLibrary = container.equipmentRepository.observeEquipment()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun saveSet(set: ActiveSessionSet) {
         viewModelScope.launch { container.autosaveSessionEditUseCase.saveSet(set) }
+    }
+
+    suspend fun saveExercise(draft: com.codex.weightliftingtracker.domain.model.ExerciseDraft): Long =
+        container.saveExerciseToLibraryUseCase(draft)
+
+    suspend fun saveEquipment(draft: com.codex.weightliftingtracker.domain.model.EquipmentDraft): Long =
+        container.saveEquipmentToLibraryUseCase(draft)
+
+    fun addExercise(exerciseId: Long) {
+        viewModelScope.launch { container.sessionRepository.addExercise(sessionId, exerciseId) }
     }
 
     fun saveSessionNotes(notes: String?) {
@@ -107,7 +137,55 @@ fun ActiveWorkoutScreen(
         factory = viewModelFactory { initializer { WorkoutViewModel(container, sessionId) } },
     )
     val session by vm.session.collectAsState()
+    val exercises by vm.exerciseLibrary.collectAsState()
+    val equipment by vm.equipmentLibrary.collectAsState()
     val settings by container.settingsRepository.settings.collectAsState(initial = com.codex.weightliftingtracker.domain.model.SettingsState())
+    var showExercisePicker by remember { mutableStateOf(false) }
+    var showExerciseDialog by remember { mutableStateOf(false) }
+    var showEquipmentDialog by remember { mutableStateOf(false) }
+
+    if (showExercisePicker) {
+        ExercisePickerDialog(
+            exercises = exercises,
+            onDismiss = { showExercisePicker = false },
+            onPick = {
+                vm.addExercise(it.id)
+                showExercisePicker = false
+            },
+            onCreateNew = {
+                showExercisePicker = false
+                showExerciseDialog = true
+            },
+        )
+    }
+
+    if (showExerciseDialog) {
+        ExerciseEditorDialog(
+            equipmentItems = equipment.filterNot { it.isArchived },
+            onDismiss = { showExerciseDialog = false },
+            onSave = { exerciseDraft ->
+                vm.viewModelScope.launch {
+                    val exerciseId = vm.saveExercise(exerciseDraft)
+                    vm.addExercise(exerciseId)
+                    showExerciseDialog = false
+                }
+            },
+            onCreateEquipment = { showEquipmentDialog = true },
+        )
+    }
+
+    if (showEquipmentDialog) {
+        EquipmentEditorDialog(
+            unitPreference = settings.unitPreference,
+            onDismiss = { showEquipmentDialog = false },
+            onSave = { equipmentDraft ->
+                vm.viewModelScope.launch {
+                    vm.saveEquipment(equipmentDraft)
+                    showEquipmentDialog = false
+                }
+            },
+        )
+    }
 
     session?.let { activeSession ->
         WorkoutContent(
@@ -116,6 +194,7 @@ fun ActiveWorkoutScreen(
             session = activeSession,
             unitPreference = settings.unitPreference,
             isReadOnly = false,
+            onAddExercise = { showExercisePicker = true },
             onOpenExercise = onOpenExercise,
             onSetChanged = vm::saveSet,
             onAddSet = vm::addSet,
@@ -151,6 +230,7 @@ fun SessionDetailScreen(
             session = activeSession,
             unitPreference = settings.unitPreference,
             isReadOnly = true,
+            onAddExercise = {},
             onOpenExercise = {},
             onSetChanged = {},
             onAddSet = {},
@@ -174,6 +254,7 @@ private fun WorkoutContent(
     session: ActiveSession,
     unitPreference: UnitPreference,
     isReadOnly: Boolean,
+    onAddExercise: () -> Unit,
     onOpenExercise: (Long) -> Unit,
     onSetChanged: (ActiveSessionSet) -> Unit,
     onAddSet: (Long) -> Unit,
@@ -187,6 +268,7 @@ private fun WorkoutContent(
     var planSummaryExpanded by rememberSaveable { mutableStateOf(true) }
     var sessionNotesText by rememberSaveable(session.id) { mutableStateOf(session.notes.orEmpty()) }
     var isSessionNotesFocused by remember { mutableStateOf(false) }
+    val plannedExerciseCount = session.plannedExerciseCount.coerceIn(0, session.exercises.size)
 
     LaunchedEffect(session.notes) {
         val formatted = session.notes.orEmpty()
@@ -213,6 +295,9 @@ private fun WorkoutContent(
                 )
             }
             item {
+                WorkoutProgressCard(session = session)
+            }
+            item {
                 EffortMetricSelector(
                     enabled = showEffortMetrics,
                     onEnabledChanged = { showEffortMetrics = it },
@@ -235,14 +320,24 @@ private fun WorkoutContent(
         }
         if (!isReadOnly) {
             item {
-                Button(onClick = onFinish) { Text("Finish workout") }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onAddExercise) { Text("Add exercise") }
+                    Text(
+                        "Adds to this workout only",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
             }
         }
-        items(session.exercises, key = { it.id }) { exercise ->
+        items(session.exercises.withIndex().toList(), key = { it.value.id }) { indexedExercise ->
+            val exercise = indexedExercise.value
             WorkoutExerciseCard(
                 exercise = exercise,
                 unitPreference = unitPreference,
                 isReadOnly = isReadOnly,
+                isAddedDuringWorkout = indexedExercise.index >= plannedExerciseCount,
                 onOpenExercise = { onOpenExercise(exercise.exerciseId) },
                 onSetChanged = onSetChanged,
                 onAddSet = { onAddSet(exercise.id) },
@@ -270,6 +365,7 @@ private fun WorkoutExerciseCard(
     exercise: ActiveSessionExercise,
     unitPreference: UnitPreference,
     isReadOnly: Boolean,
+    isAddedDuringWorkout: Boolean,
     onOpenExercise: () -> Unit,
     onSetChanged: (ActiveSessionSet) -> Unit,
     onAddSet: () -> Unit,
@@ -298,6 +394,13 @@ private fun WorkoutExerciseCard(
                     TextButton(onClick = onOpenExercise) {
                         Text(exercise.exerciseName)
                     }
+                    if (isAddedDuringWorkout) {
+                        Text(
+                            "Added during this workout",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Text("${exercise.prescribedSets} x ${exercise.prescribedRepText}")
                     val equipmentLine = listOfNotNull(
                         exercise.equipmentName,
@@ -306,6 +409,13 @@ private fun WorkoutExerciseCard(
                     if (equipmentLine.isNotBlank()) {
                         Text(equipmentLine, style = MaterialTheme.typography.bodySmall)
                     }
+                    val lastWeightSummary = exercise.lastLoggedWeightKg?.let { formatWeight(it, unitPreference) } ?: "N/A"
+                    val maxWeightSummary = exercise.maxLoggedWeightKg?.let { formatWeight(it, unitPreference) } ?: "N/A"
+                    Text(
+                        "Last $lastWeightSummary • Max $maxWeightSummary",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     if (exercise.equipmentBaseWeightKg != null &&
                         exercise.trackingType != TrackingType.REPS_ONLY &&
                         exercise.trackingType != TrackingType.DURATION
@@ -543,6 +653,9 @@ private fun WorkoutPlanSummaryCard(
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
 ) {
+    val plannedCount = session.plannedExerciseCount.coerceIn(0, session.exercises.size)
+    val addedCount = (session.exercises.size - plannedCount).coerceAtLeast(0)
+
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -551,7 +664,13 @@ private fun WorkoutPlanSummaryCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Plan summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("${session.exercises.size} exercises planned", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        buildString {
+                            append("$plannedCount exercises planned")
+                            if (addedCount > 0) append(" • $addedCount added during workout")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 TextButton(onClick = onToggleExpanded) {
                     Text(if (expanded) "Minimize" else "Expand")
@@ -562,6 +681,7 @@ private fun WorkoutPlanSummaryCard(
                     val detail = buildString {
                         append("${exercise.prescribedSets} x ${exercise.prescribedRepText}")
                         exercise.equipmentBaseWeightKg?.let { append(" • bar ${formatWeight(it, unitPreference)}") }
+                        if (index >= plannedCount) append(" • added during workout")
                     }
                     Text(
                         text = "${index + 1}. ${exercise.exerciseName} — $detail",
@@ -570,6 +690,95 @@ private fun WorkoutPlanSummaryCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WorkoutProgressCard(session: ActiveSession) {
+    val totalSets = session.exercises.sumOf { exercise -> exercise.sets.size.coerceAtLeast(exercise.prescribedSets) }
+    val completedSets = session.exercises.sumOf { exercise -> exercise.sets.count { it.completed } }
+    val overallProgress = if (totalSets == 0) 0f else completedSets.toFloat() / totalSets.toFloat()
+    val scrollState = rememberScrollState()
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Workout progress", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                "$completedSets of $totalSets sets complete",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LinearProgressIndicator(
+                progress = { overallProgress },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scrollState),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                session.exercises.forEachIndexed { index, exercise ->
+                    val exerciseTotalSets = exercise.sets.size.coerceAtLeast(exercise.prescribedSets).coerceAtLeast(1)
+                    val exerciseCompletedSets = exercise.sets.count { it.completed }
+                    val exerciseProgress = exerciseCompletedSets.toFloat() / exerciseTotalSets.toFloat()
+                    ExerciseProgressNode(
+                        label = (index + 1).toString(),
+                        shortName = exercise.exerciseName.split(" ").take(2).joinToString(" ") { it.take(3) },
+                        progress = exerciseProgress,
+                    )
+                    if (index < session.exercises.lastIndex) {
+                        LinearProgressIndicator(
+                            progress = { exerciseProgress },
+                            modifier = Modifier
+                                .width(28.dp)
+                                .padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExerciseProgressNode(
+    label: String,
+    shortName: String,
+    progress: Float,
+) {
+    val activeColor = when {
+        progress >= 1f -> MaterialTheme.colorScheme.primary
+        progress > 0f -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val borderColor = if (progress > 0f) activeColor else MaterialTheme.colorScheme.outline
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(activeColor.copy(alpha = if (progress > 0f) 0.18f + (0.5f * progress) else 1f))
+                .border(1.dp, borderColor, MaterialTheme.shapes.small),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        }
+        Spacer(
+            modifier = Modifier
+                .height(6.dp)
+                .width(20.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(activeColor.copy(alpha = if (progress > 0f) 0.9f else 0.2f)),
+        )
+        Text(shortName, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -610,13 +819,14 @@ private fun formatPreviousPerformance(
     unitPreference: UnitPreference,
 ): String = previousPerformance.sets.joinToString(" • ") { set ->
     buildString {
-        set.externalLoadKg?.let { append(formatWeight(it, unitPreference)) }
-        set.equipmentBaseWeightKg?.let {
-            if (isNotEmpty()) append(" + ")
-            append("bar ${formatWeight(it, unitPreference)}")
-        }
-        if (set.externalLoadKg != null || set.equipmentBaseWeightKg != null) {
-            append(" = ${formatWeight(totalExternalWeightKg(set.externalLoadKg, set.equipmentBaseWeightKg), unitPreference)}")
+        val trackedWeight = trackedWeightKg(
+            trackingType = if (set.bodyweightKgSnapshot != null) TrackingType.BODYWEIGHT_LOAD else TrackingType.WEIGHT_REPS,
+            externalLoadKg = set.externalLoadKg,
+            equipmentBaseWeightKg = set.equipmentBaseWeightKg,
+            bodyweightKgSnapshot = set.bodyweightKgSnapshot,
+        )
+        if (trackedWeight != null) {
+            append(formatWeight(trackedWeight, unitPreference))
         }
         set.reps?.let {
             if (isNotEmpty()) append(" x ")

@@ -44,6 +44,7 @@ class AppContainer(context: Context) {
     val exerciseRepository: ExerciseRepository = ExerciseRepositoryImpl(database.libraryDao())
     val sessionRepository: SessionRepository = SessionRepositoryImpl(
         database = database,
+        libraryDao = database.libraryDao(),
         templateDao = database.templateDao(),
         sessionDao = database.sessionDao(),
     )

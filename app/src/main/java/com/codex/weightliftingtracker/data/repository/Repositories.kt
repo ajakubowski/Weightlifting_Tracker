@@ -48,6 +48,7 @@ interface SessionRepository {
     fun observeActiveSession(): Flow<ActiveSession?>
     fun observeSession(sessionId: Long): Flow<ActiveSession?>
     suspend fun startSessionFromTemplate(templateId: Long): Long
+    suspend fun addExercise(sessionId: Long, exerciseId: Long)
     suspend fun updateSessionNotes(sessionId: Long, notes: String?)
     suspend fun updateExerciseNotes(sessionExerciseId: Long, notes: String?)
     suspend fun updateSet(set: ActiveSessionSet)

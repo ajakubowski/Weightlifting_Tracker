@@ -102,6 +102,9 @@ interface SessionDao {
     @Query("SELECT * FROM session_exercises WHERE id = :sessionExerciseId LIMIT 1")
     suspend fun getSessionExercise(sessionExerciseId: Long): SessionExerciseEntity?
 
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM session_exercises WHERE workoutSessionId = :sessionId")
+    suspend fun getMaxExerciseSortOrder(sessionId: Long): Int
+
     @Query("SELECT COALESCE(MAX(setIndex), 0) FROM session_sets WHERE sessionExerciseId = :sessionExerciseId")
     suspend fun getMaxSetIndex(sessionExerciseId: Long): Int
 
@@ -204,6 +207,32 @@ interface SessionDao {
         """,
     )
     fun observeExerciseMetrics(exerciseId: Long): Flow<List<SessionMetricRow>>
+
+    @Query(
+        """
+        SELECT
+            ws.id AS sessionId,
+            ws.completedAt,
+            ws.focusName,
+            ws.workoutName,
+            se.exerciseId,
+            se.exerciseName,
+            se.trackingType,
+            ss.externalLoadKg,
+            se.equipmentBaseWeightKg,
+            ss.bodyweightKgSnapshot,
+            ss.actualReps,
+            ss.performedSideCount
+        FROM workout_sessions ws
+        INNER JOIN session_exercises se ON ws.id = se.workoutSessionId
+        INNER JOIN session_sets ss ON se.id = ss.sessionExerciseId
+        WHERE ws.status = 'COMPLETED'
+            AND se.exerciseId = :exerciseId
+            AND ss.completed = 1
+        ORDER BY ws.completedAt ASC
+        """,
+    )
+    suspend fun getExerciseMetrics(exerciseId: Long): List<SessionMetricRow>
 
     @Query(
         """

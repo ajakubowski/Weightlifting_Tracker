@@ -142,6 +142,7 @@ data class PreviousPerformance(
 data class PreviousPerformanceSet(
     val externalLoadKg: Double?,
     val equipmentBaseWeightKg: Double?,
+    val bodyweightKgSnapshot: Double?,
     val reps: Int?,
 )
 
@@ -174,6 +175,8 @@ data class ActiveSessionExercise(
     val prescribedRepText: String,
     val notes: String?,
     val previousPerformance: PreviousPerformance?,
+    val lastLoggedWeightKg: Double?,
+    val maxLoggedWeightKg: Double?,
     val sets: List<ActiveSessionSet>,
 )
 
@@ -183,6 +186,7 @@ data class ActiveSession(
     val focusName: String,
     val startedAt: Long,
     val notes: String?,
+    val plannedExerciseCount: Int,
     val exercises: List<ActiveSessionExercise>,
 )
 

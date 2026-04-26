@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -228,7 +229,10 @@ fun ExerciseDetailScreen(
                     },
                 )
             }
-            items(detail.history.takeLast(20), key = { "${it.sessionId}-${it.completedAt}" }) { entry ->
+            itemsIndexed(
+                items = detail.history.takeLast(20),
+                key = { index, entry -> "${entry.sessionId}-${entry.completedAt}-$index" },
+            ) { _, entry ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     androidx.compose.foundation.layout.Column(
                         modifier = Modifier.padding(16.dp),
