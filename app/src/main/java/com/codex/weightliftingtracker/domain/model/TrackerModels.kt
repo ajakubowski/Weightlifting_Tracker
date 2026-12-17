@@ -191,6 +191,7 @@ data class ActiveSessionExercise(
     val maxLoggedWeightKg: Double?,
     val sets: List<ActiveSessionSet>,
     val pastBests: Map<BestMetric, BestSet> = emptyMap(),
+    val skipped: Boolean = false,
 )
 
 data class ActiveSession(
@@ -203,6 +204,10 @@ data class ActiveSession(
     val status: WorkoutStatus,
     val completedAt: Long?,
     val exercises: List<ActiveSessionExercise>,
+    val templateId: Long? = null,
+    val timerStartedAt: Long? = startedAt,
+    val activeMillis: Long = 0,
+    val durationSeconds: Long? = null,
 )
 
 data class HistorySession(
@@ -282,6 +287,10 @@ data class SettingsState(
     val plateIncrementKg: Double = 2.26796185,
     val includeBodyweightInVolume: Boolean = true,
     val focusedExerciseId: Long? = null,
+    val oneExercise: Boolean = true,
+    val showEffort: Boolean = false,
+    val prepareNext: Boolean = false,
+    val autoAdvance: Boolean = false,
     val restSeconds: Int = 0,
     val rest: RestPeriod? = null,
 )

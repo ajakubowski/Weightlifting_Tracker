@@ -155,6 +155,28 @@ class WorkoutFlowTest {
         assertEquals(1, exports.exportCsv().trim().lines().size)
     }
 
+    @Test fun repeatIgnoresUncheckedDraftsAndTimerExcludesLongGaps() = runBlocking {
+        val id = sessions.startSessionFromTemplate(plans.observeTemplates().first().first().id)
+        val original = sessions.observeSession(id).first()!!
+        val lift = original.exercises.first()
+        val rows = lift.sets
+        sessions.updateSet(rows[0].copy(actualReps = 8, externalLoadKg = 50.0, completed = true))
+        sessions.updateSet(rows[1].copy(actualReps = 3, externalLoadKg = 30.0))
+        assertEquals(rows[2].id, sessions.copyLastSet(lift.id))
+        val copied = db.sessionDao().getSetsForExercise(lift.id)
+        assertEquals(3, copied[1].actualReps)
+        assertEquals(8, copied[2].actualReps)
+        assertFalse(copied[2].completed)
+        sessions.setSkipped(lift.id, true)
+        assertTrue(sessions.observeSession(id).first()!!.exercises.first().skipped)
+        db.sessionDao().setClock(id, 5000L, 1000L)
+        sessions.setClock(id, false, 11000L)
+        sessions.setClock(id, true, 50000L)
+        sessions.setClock(id, false, 100000000L)
+        sessions.finishSession(id)
+        assertEquals(15L, db.sessionDao().getSession(id)!!.durationSeconds)
+    }
+
     @Test fun comparisonsKeepOlderBenchmarksOutsideTheDateFilter() = runBlocking {
         val plan = plans.observeTemplates().first().first().id
         suspend fun log(kg: Double, reps: Int, old: Boolean = false): Long {

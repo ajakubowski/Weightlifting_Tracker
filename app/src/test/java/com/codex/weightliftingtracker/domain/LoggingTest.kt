@@ -16,6 +16,8 @@ import com.codex.weightliftingtracker.ui.components.formatWeightInput
 import com.codex.weightliftingtracker.ui.components.parseWeightInput
 import org.junit.Assert.*
 import org.junit.Test
+import com.codex.weightliftingtracker.domain.model.nextUnfinished
+import com.codex.weightliftingtracker.domain.model.resumeIndex
 import com.codex.weightliftingtracker.analytics.personalRecords
 import com.codex.weightliftingtracker.domain.model.ActiveSession
 import com.codex.weightliftingtracker.domain.model.BestMetric
@@ -73,6 +75,16 @@ class LoggingTest {
             pastBests = mapOf(BestMetric.SECONDS to BestSet(BestMetric.SECONDS, 18.0)))
         val record = records(hold).getValue(1L)
         assertEquals("+4 s", record.score.changeFrom(record.previous, UnitPreference.KG))
+    }
+
+    @Test fun unfinishedLiftsComeBeforeSkippedAndCompletedLifts() {
+        val completed = lift.copy(sets = listOf(empty.copy(completed = true)))
+        val order = listOf(completed, lift.copy(id = 2, skipped = true), lift.copy(id = 3))
+        assertEquals(2, order.resumeIndex(null))
+        assertEquals(1, order.resumeIndex(2))
+        assertEquals(2, order.nextUnfinished(0))
+        assertEquals(1, order.nextUnfinished(2))
+        assertNull(listOf(completed, lift).nextUnfinished(1))
     }
 
     @Test fun previousEntriesOnlyFillCompatibleEmptyRowsAtTheSameIndex() {

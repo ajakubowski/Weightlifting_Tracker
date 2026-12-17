@@ -31,13 +31,16 @@ class WorkoutEntryTest {
         ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
     }
 
-    private fun launch(seedPrior: Boolean = false) {
+    private fun launch(seedPrior: Boolean = false, shortcuts: Boolean = false) {
         val app = ApplicationProvider.getApplicationContext<TrackerApplication>()
         database = Room.inMemoryDatabaseBuilder(app, TrackerDatabase::class.java).build()
         val preferences = object : SettingsRepository by app.container.settingsRepository {
-            override val settings = MutableStateFlow(SettingsState())
+            override val settings = MutableStateFlow(SettingsState(prepareNext = shortcuts, autoAdvance = shortcuts))
+            override suspend fun updateEffort(show: Boolean) {
+                settings.value = settings.value.copy(showEffort = show)
+            }
             override suspend fun updateFocusedExercise(id: Long?) {
-                settings.value = settings.value.copy(focusedExerciseId = id)
+                settings.value = settings.value.copy(focusedExerciseId = id, oneExercise = id != null)
             }
             override suspend fun updateRestSeconds(seconds: Int) {
                 settings.value = settings.value.copy(restSeconds = seconds)
@@ -84,7 +87,7 @@ class WorkoutEntryTest {
         ui.onNodeWithText("Barbell Bench Press").performClick()
         ui.onNodeWithText("Exercise, equipment or category").performTextInput("squat")
         ui.onNodeWithText("Barbell Back Squat").performClick()
-        ui.onNodeWithText("Start workout (2)").performClick()
+        ui.onNodeWithText("Start workout (2)").assertIsDisplayed().performClick()
         waitFor("1. Barbell Bench Press")
         ui.onNodeWithContentDescription("Barbell Back Squat, 0 of 3 sets").performClick()
         waitFor("2. Barbell Back Squat")
@@ -112,6 +115,8 @@ class WorkoutEntryTest {
         ui.onNodeWithContentDescription("Back to plan").performClick()
         waitFor("Resume workout")
         ui.onNodeWithText("Resume workout").performClick()
+        waitFor("Resume timer")
+        ui.onNodeWithText("Resume timer").performClick()
         waitFor("Skip")
         ui.onNodeWithText("Skip").performClick()
         ui.waitUntil(5_000) { ui.onAllNodesWithText("Skip").fetchSemanticsNodes().isEmpty() }
@@ -122,8 +127,8 @@ class WorkoutEntryTest {
         launch()
         ui.onNodeWithText("Start workout").performClick()
         waitFor("Plates")
+        ui.onNodeWithText("One exercise").assertIsSelected()
         ui.onAllNodesWithText("Plates")[0].performTextInput("52.5")
-        ui.onNodeWithText("One exercise").performClick()
         waitFor("Exercise 1 of 6 · 0/4 sets")
         ui.onNodeWithContentDescription("Previous exercise").assertIsNotEnabled()
         ui.onNodeWithContentDescription("Next exercise").performClick()
@@ -137,6 +142,8 @@ class WorkoutEntryTest {
         ui.onNodeWithContentDescription("Back to plan").performClick()
         waitFor("Resume workout")
         ui.onNodeWithText("Resume workout").performClick()
+        waitFor("Resume timer")
+        ui.onNodeWithText("Resume timer").performClick()
         waitFor("Exercise 2 of 6 · 0/3 sets")
         ui.onNodeWithContentDescription("Previous exercise").performClick()
         waitFor("Exercise 1 of 6 · 0/4 sets")
@@ -167,6 +174,8 @@ class WorkoutEntryTest {
         ui.onNodeWithText("Finish").performClick()
         ui.onNodeWithText("Personal records: 1", substring = true).assertExists()
         ui.onAllNodesWithText("Finish").filterToOne(hasAnyAncestor(isDialog())).performClick()
+        waitFor("Workout complete")
+        ui.onNodeWithText("Done").performClick()
         waitFor("Start workout")
         ui.onNodeWithText("Analytics").performClick()
         val list = ui.onNode(hasScrollToIndexAction())
@@ -182,6 +191,57 @@ class WorkoutEntryTest {
         ui.onNodeWithText("+10 lb vs. last time (90 lb × 6)").performClick()
         waitFor("Workouts 2 · Completed sets 2")
         ui.onNodeWithText("Personal record").assertExists()
+    }
+
+    @Test fun addFromPickerOpensNewLiftSkipAndReturn() {
+        launch()
+        ui.onNodeWithText("Start workout").performClick()
+        waitFor("Plates")
+        val list = ui.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Add exercise"))
+        ui.onNodeWithText("Add exercise").performScrollTo().performClick()
+        waitFor("Select exercises in order")
+        ui.onNodeWithText("Exercise, equipment or category").performTextInput("chin")
+        ui.onNodeWithText("Chin-Ups").performClick()
+        ui.onNodeWithText("Add 1 exercise").assertIsDisplayed().performClick()
+        waitFor("7. Chin-Ups")
+        ui.onNodeWithText("Skip lift").performScrollTo().performClick()
+        waitFor("1. Barbell Bench Press")
+        ui.onAllNodesWithText("Reps")[0].performTextInput("8")
+        ui.onNodeWithContentDescription("Complete set 1 of Barbell Bench Press").performScrollTo().performClick()
+        ui.onNodeWithText("Finish").performClick()
+        waitFor("Return to Chin-Ups")
+        ui.onNodeWithText("Return to Chin-Ups").performClick()
+        waitFor("7. Chin-Ups")
+        ui.onNodeWithText("Unskip").performScrollTo().performClick()
+        waitFor("Skip lift")
+    }
+
+    @Test fun prepareAdvancePauseAndRememberEffort() {
+        launch(shortcuts = true)
+        ui.onNodeWithText("Start workout").performClick()
+        waitFor("Plates")
+        ui.onNodeWithText("+5").performScrollTo().performClick()
+        ui.onAllNodesWithText("Plates")[0].assertTextContains("5")
+        ui.onAllNodesWithText("Reps")[0].performTextInput("8")
+        for (index in 1..4) {
+            ui.onAllNodesWithText("Reps")[index - 1].assertTextContains("8")
+            ui.onNodeWithContentDescription("Complete set $index of Barbell Bench Press")
+                .assertIsOff().performScrollTo().performClick()
+        }
+        waitFor("2. Landmine Shoulder Press")
+        ui.onNodeWithContentDescription("Pause workout").performClick()
+        waitFor("Workout paused")
+        ui.onNodeWithText("Resume timer").performClick()
+        waitFor("RPE / RIR")
+        ui.onNodeWithText("RPE / RIR").performClick()
+        waitFor("RPE")
+        ui.onNodeWithContentDescription("Back to plan").performClick()
+        waitFor("Resume workout")
+        ui.onNodeWithText("Resume workout").performClick()
+        waitFor("Resume timer")
+        ui.onNodeWithText("Resume timer").performClick()
+        waitFor("RPE")
     }
 
     @Test fun enteredValuesSurviveEmissionsEffortSwitchAndResume() {
@@ -208,6 +268,8 @@ class WorkoutEntryTest {
         ui.onNodeWithContentDescription("Back to plan").performClick()
         waitFor("Resume workout")
         ui.onNodeWithText("Resume workout").performClick()
+        waitFor("Resume timer")
+        ui.onNodeWithText("Resume timer").performClick()
         waitFor("Plates")
         ui.onAllNodesWithText("Plates")[0].assertTextContains("95.25")
         ui.onAllNodesWithText("Reps")[0].assertTextContains("12")
@@ -219,6 +281,8 @@ class WorkoutEntryTest {
         ui.onNodeWithText("Finish").performClick()
         waitFor("Finish workout?")
         ui.onAllNodesWithText("Finish").filterToOne(hasAnyAncestor(isDialog())).performClick()
+        waitFor("Workout complete")
+        ui.onNodeWithText("Done").performClick()
         waitFor("Start workout")
         ui.onNodeWithText("History").performClick()
         waitFor("Barbell Bench Press")

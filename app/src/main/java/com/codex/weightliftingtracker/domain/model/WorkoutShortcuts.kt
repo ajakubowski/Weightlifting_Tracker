@@ -21,6 +21,43 @@ fun ActiveSessionExercise.previousSetSuggestions(): Map<Long, ActiveSessionSet> 
     }
 }
 
+// Don't turn an overnight interruption into hours of training. A checkmark
+// checkpoints the elapsed time; an unverified gap needs explicit resumption.
+const val STALE_INTERVAL = 6L * 60 * 60 * 1000
+
+fun elapsedMillis(accumulated: Long, started: Long?, now: Long): Long =
+    accumulated + (started?.let { (now - it).takeIf { gap -> gap in 0 until STALE_INTERVAL } } ?: 0L)
+
+fun ActiveSession.stale(now: Long) = timerStartedAt?.let { now - it >= STALE_INTERVAL } == true
+
+val ActiveSessionExercise.unfinished: Boolean get() = sets.any { !it.completed }
+
+fun List<ActiveSessionExercise>.nextUnfinished(after: Int): Int? {
+    val order = (1 until size).map { (after + it) % size }
+    return order.firstOrNull { !this[it].skipped && this[it].unfinished }
+        ?: order.firstOrNull { this[it].unfinished }
+}
+
+fun List<ActiveSessionExercise>.resumeIndex(savedId: Long?): Int {
+    val saved = indexOfFirst { it.id == savedId }
+    return if (saved >= 0) saved else indexOfFirst { it.unfinished && !it.skipped }.takeIf { it >= 0 }
+        ?: indexOfFirst { it.unfinished }.coerceAtLeast(0)
+}
+
+fun ActiveSessionSet.canReceive(source: ActiveSessionSet): Boolean =
+    setIndex > source.setIndex && !completed && !isWarmup && actualReps == null &&
+        actualDurationSeconds == null && note.isNullOrBlank() && rpe == null && rir == null &&
+        (externalLoadKg == null || externalLoadKg == source.externalLoadKg) &&
+        (bodyweightKgSnapshot == null || bodyweightKgSnapshot == source.bodyweightKgSnapshot)
+
+fun ActiveSessionSet.withPerformance(source: ActiveSessionSet) = copy(
+    externalLoadKg = source.externalLoadKg,
+    actualReps = source.actualReps,
+    actualDurationSeconds = source.actualDurationSeconds,
+    bodyweightKgSnapshot = source.bodyweightKgSnapshot,
+    performedSideCount = source.performedSideCount,
+)
+
 val restIntervals = listOf(0, 30, 60, 90, 120, 180, 300)
 
 data class RestPeriod(

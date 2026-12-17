@@ -104,6 +104,16 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepository.updatePlateIncrementKg(value) }
     }
 
+    fun prepare(enabled: Boolean) = runAction {
+        container.settingsRepository.updatePrepareNext(enabled)
+        null
+    }
+
+    fun advance(enabled: Boolean) = runAction {
+        container.settingsRepository.updateAutoAdvance(enabled)
+        null
+    }
+
     fun setIncludeBodyweight(include: Boolean) {
         viewModelScope.launch { container.settingsRepository.updateIncludeBodyweightInVolume(include) }
     }
@@ -229,7 +239,7 @@ fun SettingsScreen(container: AppContainer) {
             }
             item {
                 DefaultField("Plate increment", settings.plateIncrementKg, settings.unitPreference, vm::setPlateIncrement)
-                Text("Use a set's options menu to add or subtract this amount.")
+                Text("The quick weight controls use this amount.")
             }
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -239,6 +249,19 @@ fun SettingsScreen(container: AppContainer) {
                         onCheckedChange = vm::setIncludeBodyweight,
                     )
                 }
+            }
+            item {
+                SectionHeader("Workout shortcuts", "Change the workout view and effort fields during training. Both choices are remembered.")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Prepare next set", Modifier.weight(1f))
+                    Switch(settings.prepareNext, { vm.prepare(it) }, enabled = !vm.busy)
+                }
+                Text("Copy the checked set into the next untouched row. Never checks it for you.")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Advance after last set", Modifier.weight(1f))
+                    Switch(settings.autoAdvance, { vm.advance(it) }, enabled = !vm.busy)
+                }
+                Text("In One exercise, move to the next unfinished lift. Skipped lifts come last.")
             }
             item {
                 SectionHeader("Exercise library", "Save just your exercises and equipment, including archived items. Import from a library file or a full JSON export.")

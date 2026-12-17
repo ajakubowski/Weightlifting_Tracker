@@ -37,10 +37,17 @@ The highest priority is completing an accurate set without losing an edit or sta
 - Lift progress compares the most recent result with the previous comparable session and all-time best, even when those precede the chart window. Tested a prior best outside the date filter, opening detail from a card, and the New PRs and Below best filters. The filter chips wrap on small screens.
 - Regression suite: 13 JVM tests and 12 Android tests (6 Room workflows and 6 Compose flows). Lint reported 0 errors, 35 warnings. Physical devices and vendor-specific Android keyboards still need user testing.
 
+## Focused training follow-up
+
+- One exercise defaults on. A pinned tracker, named navigation, skip queue, checked-set repeat and in-row previous results keep the next task visible. Keyboard entry temporarily hides the rings and bottom controls for space.
+- The picker action moved above search after its bottom edge fell outside the visible dialog. Tested selection and confirmation by touch with the keyboard open, in addition to Compose tests.
+- Room v4 stores timer checkpoints and skips. Check upgrades with a stale open session, a custom bar and previous history. Confirm pausing, returning to Today, resuming and finishing exclude idle gaps. No existing session weight is rewritten.
+- Regression checks cover automatic preparation and advancement, effort retention, returning to a skipped exercise, the completion recap, and copying a checked set instead of an unchecked draft.
+
 ## Remaining recommendations
 
 1. **Before distribution** replace the existing debug signing override in [app/build.gradle.kts](app/build.gradle.kts) with the intended release signing configuration. Verify update compatibility with the actual installed app before switching keys. Do not uninstall an existing tracker to bypass a signing mismatch.
 2. **Protect recovery** by checking in exported Room schemas and migration fixtures for each shipped version. Validate the assumed v1 schema separately. Extend the library importer to support full workouts and templates if needed. Current import restores only exercises and equipment. Starter restore does not recover workouts.
 3. **Run a real-device workout** with the user's keyboard, larger text, dark theme and TalkBack. Test decimal edits mid-string, rapid typing, app switching, background process death, rotation with an editor open and limited storage. A hard kill before a queued write completes can still lose the last keystroke. Inline library dialogs do not preserve all unsaved drafts across recreation.
-4. **Improve the next most frequent tasks** after observing a workout. Consider pausable elapsed time (currently wall time), reordering exercises during a session and a deliberate correction flow for finished sets. Keep corrections explicit and preserve the original record.
+4. **Improve the next most frequent tasks** after observing a workout. Consider reordering exercises during a session and a deliberate correction flow for finished sets. Keep corrections explicit and preserve the original record.
 5. **Improve long-term analysis** with zero-filled calendar weeks, date labels that distinguish same-day sessions, and a selectable dashboard chart lift. Current charts plot observed periods only. Profile years of data and stream large exports if needed.

@@ -48,6 +48,7 @@ interface SessionDao {
             se.prescribedSets,
             se.prescribedRepText,
             se.notes AS sessionExerciseNotes,
+            se.skipped,
             ss.id AS sessionSetId,
             ss.setIndex,
             ss.targetRepsText,
@@ -248,6 +249,9 @@ interface SessionDao {
         completedAt: Long,
         durationSeconds: Long,
     )
+
+    @Query("UPDATE workout_sessions SET activeMillis = :elapsed, timerStartedAt = :start WHERE id = :id AND status = 'ACTIVE'")
+    suspend fun setClock(id: Long, elapsed: Long, start: Long?)
 
     @Query("UPDATE workout_sessions SET status = 'ABANDONED' WHERE id = :sessionId AND status = 'ACTIVE'")
     suspend fun abandonSession(sessionId: Long)

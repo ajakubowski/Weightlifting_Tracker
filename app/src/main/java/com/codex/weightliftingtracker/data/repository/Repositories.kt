@@ -49,7 +49,9 @@ interface SessionRepository {
     fun observeSession(sessionId: Long): Flow<ActiveSession?>
     suspend fun startSessionFromTemplate(templateId: Long): Long
     suspend fun startQuickWorkout(exerciseIds: List<Long>): Long
-    suspend fun addExercises(sessionId: Long, exerciseIds: List<Long>)
+    suspend fun addExercises(sessionId: Long, exerciseIds: List<Long>): Long?
+    suspend fun setSkipped(id: Long, skipped: Boolean)
+    suspend fun setClock(sessionId: Long, running: Boolean, now: Long = System.currentTimeMillis())
     suspend fun updateSessionNotes(sessionId: Long, notes: String?)
     suspend fun updateExerciseNotes(sessionExerciseId: Long, notes: String?)
     suspend fun updateSet(set: ActiveSessionSet)
@@ -76,6 +78,9 @@ interface SettingsRepository {
     suspend fun updatePlateIncrementKg(value: Double)
     suspend fun updateIncludeBodyweightInVolume(include: Boolean)
     suspend fun updateFocusedExercise(id: Long?)
+    suspend fun updateEffort(show: Boolean)
+    suspend fun updatePrepareNext(enabled: Boolean)
+    suspend fun updateAutoAdvance(enabled: Boolean)
     suspend fun updateRestSeconds(seconds: Int)
     suspend fun updateRest(period: RestPeriod?)
 }

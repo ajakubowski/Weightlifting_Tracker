@@ -1,5 +1,6 @@
 package com.codex.weightliftingtracker.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -134,6 +135,8 @@ data class WorkoutSessionEntity(
     val notes: String?,
     val durationSeconds: Long?,
     val plannedExerciseCount: Int? = null,
+    val timerStartedAt: Long? = startedAt,
+    @ColumnInfo(defaultValue = "0") val activeMillis: Long = 0,
 )
 
 @Entity(
@@ -170,6 +173,7 @@ data class SessionExerciseEntity(
     val prescribedSets: Int,
     val prescribedRepText: String,
     val notes: String?,
+    @ColumnInfo(defaultValue = "0") val skipped: Boolean = false,
 )
 
 @Entity(

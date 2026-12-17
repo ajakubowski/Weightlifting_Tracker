@@ -36,7 +36,7 @@ class AppContainer(
         context.applicationContext,
         TrackerDatabase::class.java,
         "weightlifting-tracker.db",
-    ).addMigrations(TrackerDatabase.from1, TrackerDatabase.from2).build(),
+    ).addMigrations(TrackerDatabase.from1, TrackerDatabase.from2, TrackerDatabase.from3).build(),
     val settingsRepository: SettingsRepository = PreferenceStorage(context.applicationContext),
 ) {
     private val appContext = context.applicationContext

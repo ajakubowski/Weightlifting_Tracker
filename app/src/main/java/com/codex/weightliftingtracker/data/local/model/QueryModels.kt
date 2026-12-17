@@ -63,6 +63,7 @@ data class SessionExerciseFlatRow(
     val prescribedSets: Int,
     val prescribedRepText: String,
     val sessionExerciseNotes: String?,
+    val skipped: Boolean,
     val sessionSetId: Long?,
     val setIndex: Int?,
     val targetRepsText: String?,

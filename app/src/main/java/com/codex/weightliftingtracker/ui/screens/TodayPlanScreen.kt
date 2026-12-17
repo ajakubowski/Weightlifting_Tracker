@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.stateIn
 
 data class TodayPlanUiState(
     val activeSessionId: Long? = null,
+    val paused: Boolean = false,
     val activeSessionName: String? = null,
     val progress: String = "",
     val suggestedTemplate: TemplateSummary? = null,
@@ -78,6 +79,7 @@ class TodayPlanViewModel(
     }.mapLatest { (templates, activeSession) ->
         TodayPlanUiState(
             activeSessionId = activeSession?.id,
+            paused = activeSession != null && activeSession.timerStartedAt == null,
             activeSessionName = activeSession?.let { listOf(it.workoutName, it.focusName).filter(String::isNotBlank).distinct().joinToString(" \u00b7 ") },
             progress = activeSession?.exercises?.flatMap { it.sets }?.let { sets ->
                 "${sets.count { it.completed }} of ${sets.size} sets complete\nStarted ${startDate(activeSession.startedAt)}"
@@ -163,7 +165,11 @@ fun TodayPlanScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (activeId != null) "In progress" else "Up next",
+                            when {
+                                state.paused -> "Paused"
+                                activeId != null -> "In progress"
+                                else -> "Up next"
+                            },
                             modifier = Modifier.weight(1f),
                             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
                         )

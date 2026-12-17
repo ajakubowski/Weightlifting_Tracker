@@ -54,14 +54,18 @@ Templates define future plans. They are not historical logs.
 
 This is the most important screen in the app.
 
-- Tap **One exercise** in the pinned header to focus on the lift in view. Use the arrows or open **Plan** to jump to another lift. Tap **Full workout** to return to the list at that lift. Both views edit the same sets. An unfinished workout remembers its focused lift when resumed; new sessions start in full view.
+- **One exercise** is the default. Use the bottom Previous and named Next buttons, progress rings or Plan to move around. Switch to **Full workout** at any time. Both modes edit the same sets and remember the last view and effort-field preference across sessions.
+- **Skip lift** preserves existing sets and sends the exercise to the end of the unfinished queue. Jump back from the progress rings or the finish confirmation. Adding exercises jumps to the first new lift.
+- Pause from the header or return to Today to pause the training clock. Resume the timer when ready. Gaps of 6 hours or more since the last timer start or checked set require confirmation and do not count toward training time. An older workout without any timing checkpoints cannot recover time spent before such a gap.
+- On finish, review training time, checked sets, exercises, total volume and records. Comparisons use the same template or a quick workout with the same logged exercises.
 - See a collapsible summary of the day’s planned exercises at the top
 - Enter set data with large weight/reps fields
 - See previous performance inline
 - Tap a numbered progress ring or a row in Plan to jump to an exercise
 - Tap Use last workout on an exercise to fill matching empty rows from the most recent session. Set numbers must match. Edited rows, template loads, notes, effort, completed rows and changed equipment or tracking modes are protected. Current bodyweight stays unchanged. Check each set after performing it.
 - Tap the timer in the workout header to choose a rest interval from 30 seconds to 5 minutes or turn it off (default). Checking a set starts a countdown. Use +15 s or Skip. The countdown uses a saved deadline across an app restart and shows completion in the workout, without background alarms.
-- Use Copy last to fill the next untouched set or append one. Effort, notes and checkmarks are never copied.
+- Repeat copies the last checked working set into a compatible row, or adds one when indicated. Effort, notes and checkmarks are never copied. The highlighted row has quick load adjustments using the increment in Settings.
+- **Settings > Workout shortcuts** offers optional next-row preparation and automatic advancement after a lift's last set. Both are off by default.
 - Open a set's three-dot menu to adjust the load by the configured increment, add a note or remove a set
 - See bar weight, entered load, and total lifted weight together
 - Toggle effort tracking on or off so RPE/RIR only take space when needed
@@ -120,7 +124,7 @@ For example, if the user enters `95 lb` on an exercise with a `45 lb` bar, the a
 - Bar: `45 lb`
 - Total: `140 lb`
 
-For a curl bar, create a separate equipment item with its own base weight. If you already log the full weight, leave the equipment base blank. Existing bars keep their original weight when you upgrade. Changing the default bar in Settings only changes the shortcut in the equipment editor.
+For a curl bar, create a separate equipment item with its own base weight. If you already log the full weight, leave the equipment base blank. The v4 migration changes only the unedited original 20 kg Barbell (first equipment record) to 45 lb for future workouts. Existing sessions retain their bar snapshots. Check Library > Equipment for any custom bars. Changing the default bar in Settings only changes the shortcut in the equipment editor.
 
 ## Reading progress
 
