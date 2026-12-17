@@ -5,6 +5,10 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import com.codex.weightliftingtracker.domain.model.RestPeriod
+import com.codex.weightliftingtracker.domain.model.restIntervals
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.codex.weightliftingtracker.data.repository.SettingsRepository
@@ -14,6 +18,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private object PreferenceKeys {
+    val focusedExercise = longPreferencesKey("focused_session_exercise")
+    val restSeconds = intPreferencesKey("rest_seconds")
+    val restSession = longPreferencesKey("rest_session")
+    val restSet = longPreferencesKey("rest_set")
+    val restEnd = longPreferencesKey("rest_end")
     val unit = stringPreferencesKey("unit_preference")
     val barWeight = floatPreferencesKey("default_bar_weight_kg")
     val plateIncrement = floatPreferencesKey("plate_increment_kg")
@@ -26,12 +35,47 @@ class PreferenceStorage(context: Context) : SettingsRepository {
     )
 
     override val settings: Flow<SettingsState> = store.data.map { preferences ->
+        val session = preferences[PreferenceKeys.restSession]
+        val set = preferences[PreferenceKeys.restSet]
+        val end = preferences[PreferenceKeys.restEnd]
         SettingsState(
+            focusedExerciseId = preferences[PreferenceKeys.focusedExercise],
+            restSeconds = preferences[PreferenceKeys.restSeconds] ?: 0,
+            rest = if (session != null && set != null && end != null) RestPeriod(session, set, end) else null,
             unitPreference = preferences[PreferenceKeys.unit]?.let(UnitPreference::valueOf) ?: UnitPreference.LB,
             defaultBarWeightKg = preferences[PreferenceKeys.barWeight]?.toDouble() ?: 20.41165665,
             plateIncrementKg = preferences[PreferenceKeys.plateIncrement]?.toDouble() ?: 2.26796185,
             includeBodyweightInVolume = preferences[PreferenceKeys.includeBodyweight] ?: true,
         )
+    }
+
+    override suspend fun updateFocusedExercise(id: Long?) {
+        store.edit {
+            if (id == null) it.remove(PreferenceKeys.focusedExercise)
+            else it[PreferenceKeys.focusedExercise] = id
+        }
+    }
+
+    override suspend fun updateRestSeconds(seconds: Int) {
+        require(seconds in restIntervals)
+        store.edit {
+            it[PreferenceKeys.restSeconds] = seconds
+            if (seconds == 0) it.remove(PreferenceKeys.restEnd)
+        }
+    }
+
+    override suspend fun updateRest(period: RestPeriod?) {
+        store.edit {
+            if (period == null) {
+                it.remove(PreferenceKeys.restSession)
+                it.remove(PreferenceKeys.restSet)
+                it.remove(PreferenceKeys.restEnd)
+            } else {
+                it[PreferenceKeys.restSession] = period.sessionId
+                it[PreferenceKeys.restSet] = period.setId
+                it[PreferenceKeys.restEnd] = period.endsAt
+            }
+        }
     }
 
     override suspend fun updateUnitPreference(unitPreference: UnitPreference) {

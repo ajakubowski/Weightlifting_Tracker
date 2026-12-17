@@ -10,6 +10,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import com.codex.weightliftingtracker.ui.components.ConfirmAction
+import com.codex.weightliftingtracker.ui.components.label
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -71,36 +77,53 @@ fun LibraryScreen(container: AppContainer) {
     val exercises by vm.exercises.collectAsState()
     val equipment by vm.equipment.collectAsState()
     val settings by container.settingsRepository.settings.collectAsState(initial = com.codex.weightliftingtracker.domain.model.SettingsState())
-    var search by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf("exercises") }
+    var search by rememberSaveable { mutableStateOf("") }
+    var archived by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf("exercises") }
     var editingExercise by remember { mutableStateOf<ExerciseDraft?>(null) }
     var editingEquipment by remember { mutableStateOf<EquipmentDraft?>(null) }
 
+    val context = LocalContext.current
+    var pendingDelete by remember { mutableStateOf<Pair<String, suspend () -> Boolean>?>(null) }
+    pendingDelete?.let { (name, remove) ->
+        ConfirmAction("Delete $name?", "Items used by plans or history will be archived instead. Other items will be permanently deleted.",
+            "Delete", { pendingDelete = null }) {
+            pendingDelete = null
+            vm.viewModelScope.launch {
+                val message = if (remove()) "Deleted" else "Still in use. Archived instead."
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val shownExercises = exercises.filter {
+        it.isArchived == archived && (it.name.contains(search.trim(), true) ||
+            it.equipmentName?.contains(search.trim(), true) == true)
+    }
+    val shownEquipment = equipment.filter { it.isArchived == archived && it.name.contains(search.trim(), true) }
     editingExercise?.let { draft ->
         ExerciseEditorDialog(
             initial = draft,
             equipmentItems = equipment,
             onDismiss = { editingExercise = null },
             onSave = {
-                vm.viewModelScope.launch {
-                    vm.saveExercise(it)
-                    editingExercise = null
-                }
+                vm.saveExercise(it)
+                if (draft.id == null) { archived = false; search = "" }
+                editingExercise = null
             },
-            onCreateEquipment = { editingEquipment = EquipmentDraft() },
+            settings = settings,
+            saveEquipment = vm::saveEquipment,
         )
     }
 
     editingEquipment?.let { draft ->
         EquipmentEditorDialog(
             initial = draft,
-            unitPreference = settings.unitPreference,
+            settings = settings,
             onDismiss = { editingEquipment = null },
             onSave = {
-                vm.viewModelScope.launch {
-                    vm.saveEquipment(it)
-                    editingEquipment = null
-                }
+                vm.saveEquipment(it)
+                if (draft.id == null) { archived = false; search = "" }
+                editingEquipment = null
             },
         )
     }
@@ -118,15 +141,15 @@ fun LibraryScreen(container: AppContainer) {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { tab = "exercises" }) { Text("Exercises") }
-                Button(onClick = { tab = "equipment" }) { Text("Equipment") }
+                FilterChip(tab == "exercises", { tab = "exercises"; search = "" }, { Text("Exercises") })
+                FilterChip(tab == "equipment", { tab = "equipment"; search = "" }, { Text("Equipment") })
             }
         }
         item {
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                label = { Text("Search library") },
+                label = { Text("Search library") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -137,16 +160,16 @@ fun LibraryScreen(container: AppContainer) {
                 }) {
                     Text(if (tab == "exercises") "New exercise" else "New equipment")
                 }
+                FilterChip(archived, { archived = !archived }, { Text("Archived") })
             }
+        }
+        if (if (tab == "exercises") shownExercises.isEmpty() else shownEquipment.isEmpty()) {
+            item { Text(if (archived) "No archived items match." else "No matching items.") }
         }
         if (tab == "exercises") {
             items(
-                items = exercises.filter {
-                    search.isBlank() ||
-                        it.name.contains(search, ignoreCase = true) ||
-                        it.equipmentName?.contains(search, ignoreCase = true) == true
-                },
-                key = { it.id },
+                items = shownExercises,
+                key = { "lift-${it.id}" },
             ) { exercise ->
                 LibraryExerciseCard(
                     exercise = exercise,
@@ -156,16 +179,14 @@ fun LibraryScreen(container: AppContainer) {
                         vm.viewModelScope.launch { vm.toggleExerciseArchive(exercise) }
                     },
                     onDelete = {
-                        vm.viewModelScope.launch { vm.deleteExercise(exercise) }
+                        pendingDelete = exercise.name to suspend { vm.deleteExercise(exercise) }
                     },
                 )
             }
         } else {
             items(
-                items = equipment.filter {
-                    search.isBlank() || it.name.contains(search, ignoreCase = true)
-                },
-                key = { it.id },
+                items = shownEquipment,
+                key = { "equipment-${it.id}" },
             ) { item ->
                 LibraryEquipmentCard(
                     equipment = item,
@@ -175,7 +196,7 @@ fun LibraryScreen(container: AppContainer) {
                         vm.viewModelScope.launch { vm.toggleEquipmentArchive(item) }
                     },
                     onDelete = {
-                        vm.viewModelScope.launch { vm.deleteEquipment(item) }
+                        pendingDelete = item.name to suspend { vm.deleteEquipment(item) }
                     },
                 )
             }
@@ -191,7 +212,7 @@ private fun LibraryExerciseCard(
     onArchive: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -202,7 +223,7 @@ private fun LibraryExerciseCard(
                     exercise.equipmentName,
                     exercise.equipmentBaseWeightKg?.let { "Base ${formatWeight(it, unitPreference)}" },
                     exercise.category,
-                    exercise.trackingType.name.replace('_', ' '),
+                    exercise.trackingType.label(),
                     if (exercise.isArchived) "Archived" else null,
                 ).joinToString(" • "),
                 style = MaterialTheme.typography.bodyMedium,
@@ -224,7 +245,7 @@ private fun LibraryEquipmentCard(
     onArchive: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

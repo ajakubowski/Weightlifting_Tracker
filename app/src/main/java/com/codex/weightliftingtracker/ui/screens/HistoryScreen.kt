@@ -17,7 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.codex.weightliftingtracker.domain.model.AnalyticsRange
+import com.codex.weightliftingtracker.analytics.rangeStart
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -54,7 +56,9 @@ fun HistoryScreen(
     )
     val history by vm.history.collectAsState()
     val settings by container.settingsRepository.settings.collectAsState(initial = com.codex.weightliftingtracker.domain.model.SettingsState())
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var range by rememberSaveable { mutableStateOf(AnalyticsRange.ALL) }
+    val start = rangeStart(range) ?: Long.MIN_VALUE
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -64,28 +68,30 @@ fun HistoryScreen(
         item {
             SectionHeader(
                 title = "History",
-                subtitle = "Filter by date, focus, or exercise names with the search field.",
+                subtitle = "Search by date, workout, exercise or equipment.",
             )
         }
         item {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("Search history") },
+                label = { Text("Search history") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        val filtered = history.filter {
-            query.isBlank() ||
-                it.workoutName.contains(query, ignoreCase = true) ||
-                it.focusName.contains(query, ignoreCase = true) ||
-                it.exerciseNames.any { name -> name.contains(query, ignoreCase = true) }
+        item { RangeSelector(range) { range = it } }
+        val filtered = history.filter { session ->
+            if (session.completedAt < start) return@filter false
+            val date = Instant.ofEpochMilli(session.completedAt).atZone(ZoneId.systemDefault()).toLocalDate()
+            val fields = listOf(session.workoutName, session.focusName, date.toString(), date.format(historyFormatter)) +
+                session.exerciseNames + session.equipmentNames
+            fields.any { it.contains(query.trim(), ignoreCase = true) }
         }
         if (filtered.isEmpty()) {
             item {
                 EmptyState(
-                    title = "No history yet",
-                    body = "Finished workouts will show up here with exercise names and volume totals.",
+                    title = if (history.isEmpty()) "No history yet" else "No matches",
+                    body = if (history.isEmpty()) "Finished workouts will show up here." else "Try another search or time range.",
                 )
             }
         } else {
@@ -100,7 +106,10 @@ fun HistoryScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(session.workoutName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            listOf(session.workoutName, session.focusName).filter(String::isNotBlank).distinct().joinToString(" · "),
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        )
                         Text(
                             Instant.ofEpochMilli(session.completedAt)
                                 .atZone(ZoneId.systemDefault())

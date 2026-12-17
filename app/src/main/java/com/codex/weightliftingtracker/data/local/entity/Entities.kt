@@ -133,6 +133,7 @@ data class WorkoutSessionEntity(
     val completedAt: Long?,
     val notes: String?,
     val durationSeconds: Long?,
+    val plannedExerciseCount: Int? = null,
 )
 
 @Entity(

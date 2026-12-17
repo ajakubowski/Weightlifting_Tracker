@@ -15,11 +15,10 @@ import kotlinx.coroutines.flow.Flow
 interface TemplateDao {
     @Query(
         """
-        SELECT wt.id, wt.name, wt.dayCode, wt.focusName, wt.sortOrder, wt.isActive,
+        SELECT wt.id, wt.name, wt.dayCode, wt.focusName, wt.sortOrder, wt.isActive, wt.isArchived,
             COUNT(te.id) AS exerciseCount
         FROM workout_templates wt
         LEFT JOIN template_exercises te ON wt.id = te.workoutTemplateId
-        WHERE wt.isArchived = 0
         GROUP BY wt.id
         ORDER BY wt.sortOrder
         """,
@@ -35,7 +34,7 @@ interface TemplateDao {
     @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM workout_templates")
     suspend fun getMaxSortOrder(): Int
 
-    @Query("SELECT COUNT(*) FROM workout_templates WHERE isArchived = 0")
+    @Query("SELECT COUNT(*) FROM workout_templates")
     suspend fun countTemplates(): Int
 
     @Query("SELECT * FROM workout_templates ORDER BY sortOrder")
@@ -95,7 +94,7 @@ interface TemplateDao {
     )
     suspend fun getTemplateExercises(templateId: Long): List<TemplateExerciseRow>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTemplate(template: WorkoutTemplateEntity): Long
 
     @Update
@@ -103,6 +102,9 @@ interface TemplateDao {
 
     @Query("UPDATE workout_templates SET isArchived = :isArchived, updatedAt = :updatedAt WHERE id = :templateId")
     suspend fun setTemplateArchived(templateId: Long, isArchived: Boolean, updatedAt: Long)
+
+    @Query("UPDATE workout_sessions SET workoutTemplateId = NULL WHERE workoutTemplateId = :templateId")
+    suspend fun unlinkSessions(templateId: Long)
 
     @Query("DELETE FROM workout_templates WHERE id = :templateId")
     suspend fun deleteTemplate(templateId: Long)
@@ -113,6 +115,6 @@ interface TemplateDao {
     @Query("SELECT * FROM template_exercises ORDER BY workoutTemplateId, sortOrder")
     suspend fun getAllTemplateExercises(): List<TemplateExerciseEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTemplateExercises(exercises: List<TemplateExerciseEntity>)
 }

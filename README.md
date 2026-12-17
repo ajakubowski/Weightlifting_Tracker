@@ -36,15 +36,17 @@ This is the primary entry point. It can:
 
 - Suggest the next day in the rotation
 - Show active templates in the split
+- Start a Quick workout without a template. Select lifts in training order, then tap Start workout. Quick sessions appear in History and Analytics without advancing the rotation.
+- Discard a stale session directly from Today after confirmation. This excludes it from History and keeps all library entries.
 - Resume an in-progress workout
-- Start a new workout in one tap
+- Start a new workout in one tap when no workout is open. If there were multiple unfinished sessions from an older version, finish or discard each in turn.
 
 ### Template detail and template editor
 
 Templates define future plans. They are not historical logs.
 
 - View the plan for a workout day
-- Add exercises from the library
+- Add multiple exercises from the library. Numbered selections follow tap order, including across searches. Tap a selection again to remove it. New creates a reusable exercise and adds it to your picks.
 - Create new exercises inline if needed
 - Reorder, edit, duplicate, archive, or delete templates
 
@@ -52,23 +54,31 @@ Templates define future plans. They are not historical logs.
 
 This is the most important screen in the app.
 
+- Tap **One exercise** in the pinned header to focus on the lift in view. Use the arrows or open **Plan** to jump to another lift. Tap **Full workout** to return to the list at that lift. Both views edit the same sets. An unfinished workout remembers its focused lift when resumed; new sessions start in full view.
 - See a collapsible summary of the day’s planned exercises at the top
 - Enter set data with large weight/reps fields
 - See previous performance inline
-- Use copy-last and add/remove-set actions
+- Tap a numbered progress ring or a row in Plan to jump to an exercise
+- Tap Use last workout on an exercise to fill matching empty rows from the most recent session. Set numbers must match. Edited rows, template loads, notes, effort, completed rows and changed equipment or tracking modes are protected. Current bodyweight stays unchanged. Check each set after performing it.
+- Tap the timer in the workout header to choose a rest interval from 30 seconds to 5 minutes or turn it off (default). Checking a set starts a countdown. Use +15 s or Skip. The countdown uses a saved deadline across an app restart and shows completion in the workout, without background alarms.
+- Use Copy last to fill the next untouched set or append one. Effort, notes and checkmarks are never copied.
+- Open a set's three-dot menu to adjust the load by the configured increment, add a note or remove a set
 - See bar weight, entered load, and total lifted weight together
 - Toggle effort tracking on or off so RPE/RIR only take space when needed
+- Check a record set to see a trophy, improvement and a brief comparison with your previous best. Undoing or correcting the set recalculates the badge. Finish shows a record count and History keeps the winning set marked.
 - Autosave after meaningful edits
 
 ### History
 
 - Browse completed sessions
-- Search by workout name, focus, or exercise
+- Filter by time range and search by date, workout name, focus, equipment or exercise
 - Open a completed session snapshot exactly as it was logged
+- Tap Use as template to build a new plan from completed exercises, set counts and original targets. Review current library details, edit the name and save. Prior notes and loads stay out of the new plan.
 
 ### Analytics
 
 - View workout count and consistency
+- Open **Lift progress** to compare each lift's latest best set with its previous result. Filter the latest results by **New PRs** or **Below best**, or tap a card to open its history. The benchmark shows a previous best to match or one more rep or second to beat the current best.
 - Review weekly volume
 - Track best-set and estimated 1RM trends
 - Drill into an exercise’s recent history
@@ -85,8 +95,10 @@ This is the most important screen in the app.
 - Choose `lb` or `kg`
 - Default to imperial-friendly settings
 - Set default bar weight and plate increment
-- Export data
-- Reset the seeded starter plan
+- Use Back up library to save exercises and equipment, including archived items and bar weights, to a JSON file you control. This is a manual export. Keep it outside the app before changing devices.
+- Use Import library to preview additions from that file or an older full tracker JSON export. Matching library entries are reused, including their current archive state. Different definitions with matching names get a separate numbered name. The app remaps equipment links, never overwrites local items and does not restore workout history, settings or templates.
+- Choose the save location through Android's document picker. CSV contains checked sets from finished workouts. JSON includes settings, libraries, plans and all sessions, including abandoned ones. Both use kilograms.
+- Restore missing starter days and library items without overwriting existing plans or workout history. This does not import a backup.
 
 ## Bar weight and load behavior
 
@@ -108,7 +120,17 @@ For example, if the user enters `95 lb` on an exercise with a `45 lb` bar, the a
 - Bar: `45 lb`
 - Total: `140 lb`
 
-The goal is to make the real lifted weight obvious without forcing the user to do mental math during a session.
+For a curl bar, create a separate equipment item with its own base weight. If you already log the full weight, leave the equipment base blank. Existing bars keep their original weight when you upgrade. Changing the default bar in Settings only changes the shortcut in the equipment editor.
+
+## Reading progress
+
+Only checked sets from finished workouts contribute. Volume uses the combined bar and load multiplied by reps. Per-side lifts count both sides. Bodyweight lifts include the recorded bodyweight unless disabled for volume. Enter assistance as negative load. Volume never goes below zero. Reps-only lifts and timed holds do not contribute weight volume.
+
+**Personal records:** The first comparable workout establishes a baseline. Checked working sets compete against the best from earlier completed workouts. The heaviest total wins, with extra reps breaking a tie. Reps-only exercises use the highest rep count, and timed holds use the longest duration. Repeated exercises share one winning set per metric. Warmups, incomplete sets and exact ties don't earn records. Changing the date range limits plotted sessions, not the previous result or all-time record used for comparison.
+
+For bodyweight lifts, the recorded bodyweight plus added load (minus assistance) is the total. Without a bodyweight, unweighted reps and positive added loads are scored separately, and assisted sets don't get a weight record. Bodyweight lifts need a recorded bodyweight for an estimated 1RM. The volume preference doesn't change records.
+
+Each exercise trend uses one point per workout. Best load is the heaviest tracked set, session volume is the sum, and estimated 1RM is the best Epley estimate (weight times `1 + reps / 30`) from sets of 1 to 12 reps with positive weight. Missing estimates are skipped. The dashboard highlights the lift with the most volume in the selected range. Weeks start Monday. The streak counts consecutive local training dates through today or yesterday.
 
 ## Libraries and reuse
 
@@ -180,7 +202,8 @@ From the project root:
 
 ```bash
 ./gradlew assembleDebug
-./gradlew testDebugUnitTest
+./gradlew testDebugUnitTest lintDebug
+./gradlew assembleDebugAndroidTest
 ```
 
 ### Install from Android Studio
@@ -195,7 +218,7 @@ The app seeds the starter lifting split from:
 
 - `app/src/main/assets/starter_program.json`
 
-That seed data powers first-run setup and can also support reset/import flows.
+The versioned asset powers first-run setup and the additive restore command in Settings.
 
 ## Using the app
 
@@ -204,9 +227,9 @@ That seed data powers first-run setup and can also support reset/import flows.
 1. Open `Today / Plan`
 2. Start the suggested workout or resume an in-progress session
 3. Review the collapsed or expanded plan summary
-4. Log each set’s load and reps
+4. Log each set’s load and reps or seconds, then check it off. Back leaves the workout open for Resume.
 5. Optionally turn effort metrics on if you want to capture RPE/RIR
-6. Finish the workout
+6. Finish at the top or bottom and review how many sets will count before confirming. Unchecked sets remain in the read-only snapshot.
 7. Review history or analytics later
 
 ### Managing your own program
@@ -229,18 +252,9 @@ The app currently supports:
 - History and analytics
 - JSON/CSV export
 
-## Git and publishing
+## Review and testing
 
-This folder can be used as a normal local git repository and later connected to a remote host such as GitHub.
-
-After creating a remote repository, a typical push flow will look like:
-
-```bash
-git remote add origin <your-remote-url>
-git add .
-git commit -m "Initial commit"
-git push -u origin main
-```
+See the [usability review and regression checklist](USABILITY_REVIEW.md) for evaluated paths, test instructions, limitations and release recommendations. The current local release configuration uses a debug key. Do not publish it as a production release.
 
 ## License
 

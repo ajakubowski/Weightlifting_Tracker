@@ -1,6 +1,7 @@
 {
+  "version": 1,
   "equipment": [
-    { "name": "Barbell", "baseWeightKg": 20.0 },
+    { "name": "Barbell", "baseWeightKg": 20.41165665 },
     { "name": "Dumbbells" },
     { "name": "Landmine" },
     { "name": "Pull-Up Bar" }

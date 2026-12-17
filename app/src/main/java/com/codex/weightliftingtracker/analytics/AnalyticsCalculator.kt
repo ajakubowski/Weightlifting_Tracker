@@ -8,9 +8,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
-import kotlin.math.roundToInt
 
 private val zoneId: ZoneId = ZoneId.systemDefault()
 private val dayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
@@ -51,7 +49,7 @@ fun calculateVolumeKg(
         TrackingType.DURATION,
         -> 0.0
     }
-    return load * repCount * performedSideCount.coerceAtLeast(1)
+    return load.coerceAtLeast(0.0) * repCount * performedSideCount.coerceAtLeast(1)
 }
 
 fun estimatedOneRepMaxKg(
@@ -65,11 +63,15 @@ fun estimatedOneRepMaxKg(
     if (repCount !in 1..12) return null
     val workingWeight = when (trackingType) {
         TrackingType.WEIGHT_REPS -> totalExternalWeightKg(externalLoadKg, equipmentBaseWeightKg).takeIf { it > 0.0 } ?: return null
-        TrackingType.BODYWEIGHT_LOAD -> (bodyweightKgSnapshot ?: 0.0) + totalExternalWeightKg(externalLoadKg, equipmentBaseWeightKg)
+        TrackingType.BODYWEIGHT_LOAD -> {
+            if (bodyweightKgSnapshot == null || bodyweightKgSnapshot <= 0.0) return null
+            bodyweightKgSnapshot + totalExternalWeightKg(externalLoadKg, equipmentBaseWeightKg)
+        }
         TrackingType.REPS_ONLY,
         TrackingType.DURATION,
         -> return null
     }
+    if (workingWeight <= 0.0) return null
     return workingWeight * (1.0 + repCount / 30.0)
 }
 
@@ -126,58 +128,16 @@ fun weeklyVolumeTrend(metrics: List<SessionMetricRow>, includeBodyweight: Boolea
             ChartPoint(weekStart.format(weekFormatter), total.toFloat())
         }
 
-fun bestSetTrendForExercise(
+// A session can contain several sets (even multiple instances of a lift).
+fun sessionTrend(
     metrics: List<SessionMetricRow>,
-    exerciseId: Long,
-): List<ChartPoint> =
-    metrics
-        .filter { it.exerciseId == exerciseId }
-        .groupBy { it.completedAt }
-        .toSortedMap()
-        .map { (completedAt, rows) ->
-            val best = rows.maxOfOrNull { row ->
-                totalExternalWeightKg(
-                    externalLoadKg = row.externalLoadKg,
-                    equipmentBaseWeightKg = row.equipmentBaseWeightKg,
-                ).toFloat()
-            } ?: 0f
-            val label = Instant.ofEpochMilli(completedAt).atZone(zoneId).toLocalDate().format(dayFormatter)
-            ChartPoint(label, best)
-        }
-
-fun estimatedOneRepTrendForExercise(
-    metrics: List<SessionMetricRow>,
-    exerciseId: Long,
-): List<ChartPoint> =
-    metrics
-        .filter { it.exerciseId == exerciseId }
-        .groupBy { it.completedAt }
-        .toSortedMap()
-        .mapNotNull { (completedAt, rows) ->
-            val best = rows.maxOfOrNull {
-                estimatedOneRepMaxKg(
-                    trackingType = it.trackingType,
-                    externalLoadKg = it.externalLoadKg,
-                    equipmentBaseWeightKg = it.equipmentBaseWeightKg,
-                    bodyweightKgSnapshot = it.bodyweightKgSnapshot,
-                    reps = it.actualReps,
-                ) ?: 0.0
-            } ?: 0.0
-            if (best <= 0.0) return@mapNotNull null
-            val label = Instant.ofEpochMilli(completedAt).atZone(zoneId).toLocalDate().format(dayFormatter)
-            ChartPoint(label, best.roundToInt().toFloat())
-        }
-
-fun formatSetSummary(
-    sets: List<Triple<Double?, Double?, Int?>>,
-): String = sets.joinToString("  •  ") { (load, equipmentBaseWeightKg, reps) ->
-    val totalWeight = load?.let { totalExternalWeightKg(it, equipmentBaseWeightKg) }
-    val totalText = totalWeight?.let {
-        if (it % 1.0 == 0.0) it.toInt().toString() else String.format("%.1f", it)
-    } ?: "-"
-    val repsText = reps?.toString() ?: "-"
-    "$totalText x $repsText"
-}
+    value: (List<SessionMetricRow>) -> Double?,
+): List<ChartPoint> = metrics.groupBy { it.sessionId }.values
+    .sortedBy { it.first().completedAt }
+    .mapNotNull { rows ->
+        val date = Instant.ofEpochMilli(rows.first().completedAt).atZone(zoneId).toLocalDate()
+        value(rows)?.let { ChartPoint(date.format(dayFormatter), it.toFloat()) }
+    }
 
 fun totalExternalWeightKg(
     externalLoadKg: Double?,

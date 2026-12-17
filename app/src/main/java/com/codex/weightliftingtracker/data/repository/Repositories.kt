@@ -9,9 +9,9 @@ import com.codex.weightliftingtracker.domain.model.EquipmentItem
 import com.codex.weightliftingtracker.domain.model.ExerciseDraft
 import com.codex.weightliftingtracker.domain.model.ExerciseInsight
 import com.codex.weightliftingtracker.domain.model.ExerciseItem
-import com.codex.weightliftingtracker.domain.model.ExportResult
 import com.codex.weightliftingtracker.domain.model.HistorySession
 import com.codex.weightliftingtracker.domain.model.SettingsState
+import com.codex.weightliftingtracker.domain.model.RestPeriod
 import com.codex.weightliftingtracker.domain.model.TemplateDetail
 import com.codex.weightliftingtracker.domain.model.TemplateDraft
 import com.codex.weightliftingtracker.domain.model.TemplateSummary
@@ -48,14 +48,16 @@ interface SessionRepository {
     fun observeActiveSession(): Flow<ActiveSession?>
     fun observeSession(sessionId: Long): Flow<ActiveSession?>
     suspend fun startSessionFromTemplate(templateId: Long): Long
-    suspend fun addExercise(sessionId: Long, exerciseId: Long)
+    suspend fun startQuickWorkout(exerciseIds: List<Long>): Long
+    suspend fun addExercises(sessionId: Long, exerciseIds: List<Long>)
     suspend fun updateSessionNotes(sessionId: Long, notes: String?)
     suspend fun updateExerciseNotes(sessionExerciseId: Long, notes: String?)
     suspend fun updateSet(set: ActiveSessionSet)
     suspend fun addSet(sessionExerciseId: Long)
     suspend fun removeSet(setId: Long)
-    suspend fun copyLastSet(sessionExerciseId: Long)
+    suspend fun copyLastSet(sessionExerciseId: Long): Long?
     suspend fun finishSession(sessionId: Long)
+    suspend fun abandonSession(sessionId: Long)
 }
 
 interface HistoryRepository {
@@ -73,9 +75,12 @@ interface SettingsRepository {
     suspend fun updateDefaultBarWeightKg(value: Double)
     suspend fun updatePlateIncrementKg(value: Double)
     suspend fun updateIncludeBodyweightInVolume(include: Boolean)
+    suspend fun updateFocusedExercise(id: Long?)
+    suspend fun updateRestSeconds(seconds: Int)
+    suspend fun updateRest(period: RestPeriod?)
 }
 
 interface ExportRepository {
-    suspend fun exportJson(): ExportResult
-    suspend fun exportCsv(): ExportResult
+    suspend fun exportJson(): String
+    suspend fun exportCsv(): String
 }

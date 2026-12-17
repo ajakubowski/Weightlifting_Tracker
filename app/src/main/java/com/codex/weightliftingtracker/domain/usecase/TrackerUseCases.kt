@@ -1,6 +1,8 @@
 package com.codex.weightliftingtracker.domain.usecase
 
 import android.content.Context
+import androidx.room.withTransaction
+import com.codex.weightliftingtracker.analytics.normalizeName
 import com.codex.weightliftingtracker.data.local.dao.SessionDao
 import com.codex.weightliftingtracker.data.local.database.TrackerDatabase
 import com.codex.weightliftingtracker.data.repository.EquipmentRepository
@@ -26,18 +28,22 @@ class SeedStarterProgramUseCase(
     private val exerciseRepository: ExerciseRepository,
     private val equipmentRepository: EquipmentRepository,
 ) {
-    suspend operator fun invoke(force: Boolean = false) {
-        if (!force && templateRepository.templateCount() > 0) return
-        if (force) database.clearAllTables()
+    suspend operator fun invoke(force: Boolean = false) = database.withTransaction {
+        val existingTemplates = database.templateDao().getAllTemplates()
+        if (!force && (existingTemplates.isNotEmpty() || database.libraryDao().getEquipment().isNotEmpty() ||
+                database.libraryDao().getExerciseRows(true).isNotEmpty())) return@withTransaction
+        val existingEquipment = database.libraryDao().getEquipment().associateBy { it.normalizedName }
+        val existingExercises = database.libraryDao().getExerciseRows(true).associateBy { normalizeName(it.name) }
 
         val seedJson = context.assets.open("starter_program.json").bufferedReader().use { it.readText() }
         val root = JSONObject(seedJson)
+        require(root.getInt("version") == 1) { "Unsupported starter program version" }
 
         val equipmentIds = mutableMapOf<String, Long>()
         root.getJSONArray("equipment").let { equipment ->
             repeat(equipment.length()) { index ->
                 val item = equipment.getJSONObject(index)
-                val id = equipmentRepository.saveEquipment(
+                val id = existingEquipment[normalizeName(item.getString("name"))]?.id ?: equipmentRepository.saveEquipment(
                     EquipmentDraft(
                         name = item.getString("name"),
                         baseWeightKg = item.optDouble("baseWeightKg").takeIf { !it.isNaN() },
@@ -51,7 +57,7 @@ class SeedStarterProgramUseCase(
         root.getJSONArray("exercises").let { exercises ->
             repeat(exercises.length()) { index ->
                 val item = exercises.getJSONObject(index)
-                val id = exerciseRepository.saveExercise(
+                val id = existingExercises[normalizeName(item.getString("name"))]?.id ?: exerciseRepository.saveExercise(
                     ExerciseDraft(
                         name = item.getString("name"),
                         equipmentId = equipmentIds[item.optString("equipment").takeIf { it.isNotBlank() }],
@@ -69,13 +75,20 @@ class SeedStarterProgramUseCase(
         root.getJSONArray("templates").let { templates ->
             repeat(templates.length()) { index ->
                 val item = templates.getJSONObject(index)
+                val match = existingTemplates.firstOrNull {
+                    it.dayCode == item.getString("dayCode") && it.focusName == item.getString("focusName")
+                }
+                if (match != null) {
+                    if (match.isArchived) templateRepository.archiveTemplate(match.id, false)
+                    return@repeat
+                }
                 val exercises = item.getJSONArray("exercises")
                 templateRepository.saveTemplate(
                     TemplateDraft(
                         name = item.getString("name"),
                         dayCode = item.getString("dayCode"),
                         focusName = item.getString("focusName"),
-                        sortOrder = item.getInt("sortOrder"),
+                        sortOrder = 0,
                         exercises = buildList {
                             repeat(exercises.length()) { exerciseIndex ->
                                 val exercise = exercises.getJSONObject(exerciseIndex)
@@ -112,7 +125,7 @@ class GetSuggestedNextTemplateUseCase(
     private val sessionDao: SessionDao,
 ) {
     suspend operator fun invoke(templates: List<TemplateSummary>): TemplateSummary? {
-        val active = templates.filter { it.isActive }.sortedBy { it.sortOrder }
+        val active = templates.filter { it.isActive && !it.isArchived && it.exerciseCount > 0 }.sortedBy { it.sortOrder }
         if (active.isEmpty()) return null
         val lastCompleted = sessionDao.getMostRecentCompletedTemplateSession() ?: return active.first()
         val next = active.firstOrNull { it.sortOrder > (lastCompleted.templateSortOrder ?: Int.MIN_VALUE) }

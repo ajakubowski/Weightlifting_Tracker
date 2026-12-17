@@ -10,9 +10,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
+import com.codex.weightliftingtracker.ui.components.ExercisePickerDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,7 +45,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.codex.weightliftingtracker.di.AppContainer
 import com.codex.weightliftingtracker.domain.model.TemplateSummary
 import com.codex.weightliftingtracker.ui.components.EmptyState
-import com.codex.weightliftingtracker.ui.components.Pill
+import com.codex.weightliftingtracker.ui.components.ConfirmAction
 import com.codex.weightliftingtracker.ui.components.SectionHeader
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,6 +57,7 @@ import kotlinx.coroutines.flow.stateIn
 data class TodayPlanUiState(
     val activeSessionId: Long? = null,
     val activeSessionName: String? = null,
+    val progress: String = "",
     val suggestedTemplate: TemplateSummary? = null,
     val templates: List<TemplateSummary> = emptyList(),
 )
@@ -49,6 +65,10 @@ data class TodayPlanUiState(
 class TodayPlanViewModel(
     private val container: AppContainer,
 ) : ViewModel() {
+    fun restore(id: Long) {
+        viewModelScope.launch { container.templateRepository.archiveTemplate(id, false) }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<TodayPlanUiState> = combine(
         container.templateRepository.observeTemplates(),
@@ -58,7 +78,10 @@ class TodayPlanViewModel(
     }.mapLatest { (templates, activeSession) ->
         TodayPlanUiState(
             activeSessionId = activeSession?.id,
-            activeSessionName = activeSession?.workoutName,
+            activeSessionName = activeSession?.let { listOf(it.workoutName, it.focusName).filter(String::isNotBlank).distinct().joinToString(" \u00b7 ") },
+            progress = activeSession?.exercises?.flatMap { it.sets }?.let { sets ->
+                "${sets.count { it.completed }} of ${sets.size} sets complete\nStarted ${startDate(activeSession.startedAt)}"
+            }.orEmpty(),
             suggestedTemplate = container.getSuggestedNextTemplateUseCase(templates),
             templates = templates,
         )
@@ -82,121 +105,146 @@ fun TodayPlanScreen(
     )
     val state by vm.uiState.collectAsState()
 
+    var archived by rememberSaveable { mutableStateOf(false) }
+    val templates = state.templates.filter { it.isArchived == archived }
+    val activeId = state.activeSessionId
+    val next = state.suggestedTemplate
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(false) }
+    var startError by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var discard by rememberSaveable(activeId) { mutableStateOf(false) }
+    if (discard && activeId != null) {
+        ConfirmAction(
+            "Discard ${state.activeSessionName}?",
+            "${state.progress}\n\nThe session will no longer be available to resume and won't count in History. Your exercise library and plans will stay intact.",
+            "Discard", { discard = false },
+        ) {
+            discard = false
+            vm.viewModelScope.launch { container.sessionRepository.abandonSession(activeId) }
+        }
+    }
+    if (picking) {
+        ExercisePickerDialog(container, quick = true, onDismiss = { picking = false }) { picked ->
+            picking = false
+            starting = true
+            startError = false
+            scope.launch {
+                try {
+                    val id = container.sessionRepository.startQuickWorkout(picked.map { it.id })
+                    withContext(Dispatchers.Main.immediate) { onResumeSession(id) }
+                } catch (e: android.database.SQLException) {
+                    startError = true
+                } catch (e: IllegalArgumentException) {
+                    startError = true
+                } finally {
+                    starting = false
+                }
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            SectionHeader(
-                title = "Today / Plan",
-                subtitle = "Resume an active session or jump into the next rotation day.",
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionHeader("Today", modifier = Modifier.weight(1f))
+                TextButton(onClick = onCreateTemplate) { Text("New template") }
+            }
+        }
+        if (activeId != null || next != null) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (activeId != null) "In progress" else "Up next",
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                        )
+                        if (activeId != null) {
+                            TextButton(onClick = { discard = true }) { Text("Discard", color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                    Text(
+                        state.activeSessionName ?: next?.displayName().orEmpty(),
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                    Text(if (activeId != null) state.progress else exerciseCountLabel(next?.exerciseCount ?: 0))
+                    Button(
+                        onClick = {
+                            if (activeId != null) onResumeSession(activeId)
+                            else next?.let { onStartTemplate(it.id) }
+                        },
+                        enabled = !starting,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    ) {
+                        Text(if (activeId != null) "Resume workout" else "Start workout")
+                    }
+                }
+            }
+        }
+        if (activeId == null) {
+            item {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !starting,
+                    onClick = { picking = true },
+                ) { Text("Quick workout") }
+                if (startError) Text("Could not start this workout. Check your library and storage.", color = MaterialTheme.colorScheme.error)
+            }
         }
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onCreateTemplate) { Text("New Template") }
-            }
-        }
-        if (state.activeSessionId != null) {
-            item {
-                val activeSessionId = state.activeSessionId ?: 0L
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("Active workout", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            state.activeSessionName ?: "Resume session",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Button(onClick = { onResumeSession(activeSessionId) }) {
-                            Text("Resume workout")
-                        }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (archived) "Archived" else "Rotation", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                if (archived || state.templates.any { it.isArchived }) {
+                    TextButton(onClick = { archived = !archived }) {
+                        Text(if (archived) "Show rotation" else "Archived")
                     }
                 }
             }
         }
-        state.suggestedTemplate?.let { template ->
+        if (templates.isEmpty()) {
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                if (archived) Text("No archived days")
+                else EmptyState("No templates", "Create a day or restore one from Settings.")
+            }
+        }
+        items(templates, key = { it.id }) { template ->
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable(enabled = !archived) { onOpenTemplate(template.id) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("Suggested next day", style = MaterialTheme.typography.labelLarge)
-                        Text(template.dayCode, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(template.focusName, style = MaterialTheme.typography.bodyLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill("${template.exerciseCount} exercises")
-                            if (template.isActive) Pill("Active")
+                    Column(Modifier.weight(1f)) {
+                        Text(template.displayName(), fontWeight = FontWeight.SemiBold)
+                        val status = if (template.isActive) "" else " \u00b7 Paused"
+                        Text("${exerciseCountLabel(template.exerciseCount)}$status", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (archived) {
+                        IconButton(onClick = { vm.restore(template.id) }) {
+                            Icon(Icons.Rounded.Unarchive, "Restore ${template.name}")
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(onClick = { onStartTemplate(template.id) }) {
-                                Text("Start workout")
-                            }
-                            TextButton(onClick = { onOpenTemplate(template.id) }) {
-                                Text("View template")
-                            }
+                    } else if (activeId == null && template.exerciseCount > 0) {
+                        IconButton(onClick = { onStartTemplate(template.id) }) {
+                            Icon(Icons.Rounded.PlayArrow, "Start ${template.name}", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
-            }
-        }
-        if (state.templates.isEmpty()) {
-            item {
-                EmptyState(
-                    title = "No templates yet",
-                    body = "Create your first workout day template, then start logging sessions from it.",
-                )
-            }
-        } else {
-            items(state.templates, key = { it.id }) { template ->
-                TemplateSummaryCard(
-                    template = template,
-                    onOpenTemplate = { onOpenTemplate(template.id) },
-                    onStartTemplate = { onStartTemplate(template.id) },
-                )
+                HorizontalDivider()
             }
         }
     }
 }
 
-@Composable
-private fun TemplateSummaryCard(
-    template: TemplateSummary,
-    onOpenTemplate: () -> Unit,
-    onStartTemplate: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenTemplate),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(template.dayCode, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(template.focusName, style = MaterialTheme.typography.bodyMedium)
-                }
-                Pill("${template.exerciseCount} lifts")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onStartTemplate) { Text("Start") }
-                TextButton(onClick = onOpenTemplate) { Text("Open") }
-            }
-        }
-    }
-}
+private fun exerciseCountLabel(count: Int) = if (count == 1) "1 exercise" else "$count exercises"
+
+private fun TemplateSummary.displayName() = listOf(name, dayCode, focusName)
+    .filter { it.isNotBlank() }.distinct().joinToString(" \u00b7 ")

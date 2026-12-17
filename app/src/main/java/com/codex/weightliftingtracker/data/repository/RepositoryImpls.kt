@@ -1,13 +1,16 @@
 package com.codex.weightliftingtracker.data.repository
 
-import android.content.Context
 import androidx.room.withTransaction
-import com.codex.weightliftingtracker.analytics.bestSetTrendForExercise
+import com.codex.weightliftingtracker.domain.model.LiftProgress
 import com.codex.weightliftingtracker.analytics.calculateVolumeKg
 import com.codex.weightliftingtracker.analytics.currentTrainingStreak
 import com.codex.weightliftingtracker.analytics.estimatedOneRepMaxKg
-import com.codex.weightliftingtracker.analytics.estimatedOneRepTrendForExercise
 import com.codex.weightliftingtracker.analytics.normalizeName
+import com.codex.weightliftingtracker.analytics.pastBests
+import com.codex.weightliftingtracker.analytics.liftProgress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import com.codex.weightliftingtracker.analytics.sessionTrend
 import com.codex.weightliftingtracker.analytics.rangeStart
 import com.codex.weightliftingtracker.analytics.trackedWeightKg
 import com.codex.weightliftingtracker.analytics.totalExternalWeightKg
@@ -16,6 +19,7 @@ import com.codex.weightliftingtracker.analytics.workoutCountTrend
 import com.codex.weightliftingtracker.data.local.dao.LibraryDao
 import com.codex.weightliftingtracker.data.local.dao.SessionDao
 import com.codex.weightliftingtracker.data.local.dao.TemplateDao
+import com.codex.weightliftingtracker.data.local.model.SessionMetricRow
 import com.codex.weightliftingtracker.data.local.database.TrackerDatabase
 import com.codex.weightliftingtracker.data.local.entity.EquipmentEntity
 import com.codex.weightliftingtracker.data.local.entity.ExerciseEntity
@@ -36,7 +40,6 @@ import com.codex.weightliftingtracker.domain.model.ExerciseDraft
 import com.codex.weightliftingtracker.domain.model.ExerciseHistoryEntry
 import com.codex.weightliftingtracker.domain.model.ExerciseInsight
 import com.codex.weightliftingtracker.domain.model.ExerciseItem
-import com.codex.weightliftingtracker.domain.model.ExportResult
 import com.codex.weightliftingtracker.domain.model.HistorySession
 import com.codex.weightliftingtracker.domain.model.PreviousPerformance
 import com.codex.weightliftingtracker.domain.model.PreviousPerformanceSet
@@ -54,19 +57,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import com.codex.weightliftingtracker.export.putLibrary
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-
-private val exportFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
-private val exportZone: ZoneId = ZoneId.systemDefault()
 
 class TemplateRepositoryImpl(
-    private val templateDao: TemplateDao,
+    private val database: TrackerDatabase,
 ) : TemplateRepository {
+    private val templateDao = database.templateDao()
     override fun observeTemplates(): Flow<List<TemplateSummary>> =
         templateDao.observeTemplateSummaries().map { rows ->
             rows.map {
@@ -78,6 +76,7 @@ class TemplateRepositoryImpl(
                     sortOrder = it.sortOrder,
                     isActive = it.isActive,
                     exerciseCount = it.exerciseCount,
+                    isArchived = it.isArchived,
                 )
             }
         }
@@ -95,7 +94,7 @@ class TemplateRepositoryImpl(
         return template.toDomain(templateDao.getTemplateExercises(templateId).map { it.toDomain() })
     }
 
-    override suspend fun saveTemplate(draft: TemplateDraft): Long {
+    override suspend fun saveTemplate(draft: TemplateDraft): Long = database.withTransaction {
         val now = System.currentTimeMillis()
         val sortOrder = when {
             draft.id == null && draft.sortOrder <= 0 -> templateDao.getMaxSortOrder() + 1
@@ -146,7 +145,7 @@ class TemplateRepositoryImpl(
                 )
             },
         )
-        return templateId
+        templateId
     }
 
     override suspend fun duplicateTemplate(templateId: Long): Long {
@@ -156,7 +155,7 @@ class TemplateRepositoryImpl(
                 name = "${detail.name} Copy",
                 dayCode = detail.dayCode,
                 focusName = detail.focusName,
-                sortOrder = templateDao.getMaxSortOrder() + 1,
+                sortOrder = 0,
                 isActive = detail.isActive,
                 exercises = detail.exercises.map {
                     TemplateExerciseDraft(
@@ -186,7 +185,8 @@ class TemplateRepositoryImpl(
         )
     }
 
-    override suspend fun deleteTemplate(templateId: Long) {
+    override suspend fun deleteTemplate(templateId: Long) = database.withTransaction {
+        templateDao.unlinkSessions(templateId)
         templateDao.deleteTemplate(templateId)
     }
 
@@ -346,28 +346,33 @@ class SessionRepositoryImpl(
 ) : SessionRepository {
     override fun observeActiveSession(): Flow<ActiveSession?> =
         sessionDao.observeActiveSession().flatMapLatest { header ->
-            if (header == null) {
-                flowOf(null)
-            } else {
-                sessionDao.observeSessionFlatRows(header.id).map { rows -> buildSession(header, rows) }
-            }
+            if (header == null) flowOf(null) else observeSession(header.id)
         }
 
-    override fun observeSession(sessionId: Long): Flow<ActiveSession?> =
-        sessionDao.observeSession(sessionId).flatMapLatest { header ->
-            if (header == null) {
-                flowOf(null)
-            } else {
-                sessionDao.observeSessionFlatRows(sessionId).map { rows -> buildSession(header, rows) }
+    override fun observeSession(sessionId: Long): Flow<ActiveSession?> = flow {
+        // Past workouts are immutable. Only fetch history for newly added lifts during logging.
+        val history = mutableMapOf<Long, List<SessionMetricRow>>()
+        combine(sessionDao.observeSession(sessionId), sessionDao.observeSessionFlatRows(sessionId)) { header, rows ->
+            header ?: return@combine null
+            if (header.status != WorkoutStatus.ABANDONED) {
+                val missing = rows.map { it.exerciseId }.distinct().filterNot { it in history }
+                if (missing.isNotEmpty()) {
+                    val metrics = sessionDao.getExerciseMetrics(missing, header.completedAt, header.id).groupBy { it.exerciseId }
+                    missing.forEach { history[it] = metrics[it].orEmpty() }
+                }
             }
-        }
+            buildSession(header, rows, history)
+        }.collect { emit(it) }
+    }
 
-    override suspend fun startSessionFromTemplate(templateId: Long): Long {
-        val template = templateDao.getTemplate(templateId) ?: error("Template $templateId not found")
-        val exercises = templateDao.getTemplateExercises(templateId)
-        val now = System.currentTimeMillis()
-        val latestBodyweight = sessionDao.getLatestBodyMetric()?.bodyweightKg
-        return database.withTransaction {
+    override suspend fun startSessionFromTemplate(templateId: Long): Long =
+        database.withTransaction {
+            sessionDao.getActiveSession()?.let { return@withTransaction it.id }
+            val template = templateDao.getTemplate(templateId) ?: error("Template no longer available")
+            val exercises = templateDao.getTemplateExercises(templateId)
+            require(exercises.isNotEmpty()) { "Add an exercise before starting a workout." }
+            val now = System.currentTimeMillis()
+            val latestBodyweight = sessionDao.getLatestBodyMetric()?.bodyweightKg
             val sessionId = sessionDao.insertSession(
                 WorkoutSessionEntity(
                     workoutTemplateId = template.id,
@@ -379,6 +384,7 @@ class SessionRepositoryImpl(
                     completedAt = null,
                     notes = null,
                     durationSeconds = null,
+                    plannedExerciseCount = exercises.size,
                 ),
             )
             val sessionExerciseIds = sessionDao.insertSessionExercises(
@@ -420,13 +426,29 @@ class SessionRepositoryImpl(
             sessionDao.insertSessionSets(sessionSets)
             sessionId
         }
+
+    override suspend fun startQuickWorkout(exerciseIds: List<Long>): Long = database.withTransaction {
+        sessionDao.getActiveSession()?.let { return@withTransaction it.id }
+        require(exerciseIds.isNotEmpty())
+        val id = sessionDao.insertSession(
+            WorkoutSessionEntity(
+                workoutTemplateId = null, workoutName = "Quick workout", focusName = "",
+                templateSortOrder = null, status = WorkoutStatus.ACTIVE, startedAt = System.currentTimeMillis(),
+                completedAt = null, notes = null, durationSeconds = null, plannedExerciseCount = exerciseIds.size,
+            ),
+        )
+        addExercises(id, exerciseIds)
+        id
     }
 
-    override suspend fun addExercise(sessionId: Long, exerciseId: Long) {
-        val session = sessionDao.getSession(sessionId) ?: return
-        if (session.status != WorkoutStatus.ACTIVE) return
+    override suspend fun addExercises(sessionId: Long, exerciseIds: List<Long>) = database.withTransaction {
+        if (sessionDao.getSession(sessionId)?.status != WorkoutStatus.ACTIVE) return@withTransaction
+        val first = sessionDao.getMaxExerciseSortOrder(sessionId) + 1
+        exerciseIds.forEachIndexed { offset, exerciseId -> appendExercise(sessionId, exerciseId, first + offset) }
+    }
 
-        val exercise = libraryDao.getExerciseRowById(exerciseId) ?: return
+    private suspend fun appendExercise(sessionId: Long, exerciseId: Long, position: Int) {
+        val exercise = requireNotNull(libraryDao.getExerciseRowById(exerciseId))
         val defaultRepText = when (exercise.trackingType) {
             com.codex.weightliftingtracker.domain.model.TrackingType.DURATION -> "30 sec"
             else -> "8-10"
@@ -438,62 +460,57 @@ class SessionRepositoryImpl(
             null
         }
 
-        database.withTransaction {
-            val sessionExerciseId = sessionDao.insertSessionExercises(
-                listOf(
-                    SessionExerciseEntity(
-                        workoutSessionId = sessionId,
-                        exerciseId = exercise.id,
-                        exerciseName = exercise.name,
-                        equipmentName = exercise.equipmentName,
-                        equipmentBaseWeightKg = exercise.equipmentBaseWeightKg,
-                        trackingType = exercise.trackingType,
-                        limbMode = exercise.limbMode,
-                        sortOrder = sessionDao.getMaxExerciseSortOrder(sessionId) + 1,
-                        prescribedSets = prescribedSets,
-                        prescribedRepText = defaultRepText,
-                        notes = null,
-                    ),
+        val sessionExerciseId = sessionDao.insertSessionExercises(
+            listOf(
+                SessionExerciseEntity(
+                    workoutSessionId = sessionId,
+                    exerciseId = exercise.id,
+                    exerciseName = exercise.name,
+                    equipmentName = exercise.equipmentName,
+                    equipmentBaseWeightKg = exercise.equipmentBaseWeightKg,
+                    trackingType = exercise.trackingType,
+                    limbMode = exercise.limbMode,
+                    sortOrder = position,
+                    prescribedSets = prescribedSets,
+                    prescribedRepText = defaultRepText,
+                    notes = null,
                 ),
-            ).first()
-            sessionDao.insertSessionSets(
-                (1..prescribedSets).map { setNumber ->
-                    SessionSetEntity(
-                        sessionExerciseId = sessionExerciseId,
-                        setIndex = setNumber,
-                        targetRepsText = defaultRepText,
-                        externalLoadKg = null,
-                        bodyweightKgSnapshot = latestBodyweight,
-                        actualReps = null,
-                        actualDurationSeconds = null,
-                        rpe = null,
-                        rir = null,
-                        completed = false,
-                        isWarmup = false,
-                        performedSideCount = if (exercise.limbMode == com.codex.weightliftingtracker.domain.model.LimbMode.PER_SIDE) 2 else 1,
-                        note = null,
-                    )
-                },
-            )
-        }
+            ),
+        ).first()
+        sessionDao.insertSessionSets(
+            (1..prescribedSets).map { setNumber ->
+                SessionSetEntity(
+                    sessionExerciseId = sessionExerciseId,
+                    setIndex = setNumber,
+                    targetRepsText = defaultRepText,
+                    externalLoadKg = null,
+                    bodyweightKgSnapshot = latestBodyweight,
+                    actualReps = null,
+                    actualDurationSeconds = null,
+                    rpe = null,
+                    rir = null,
+                    completed = false,
+                    isWarmup = false,
+                    performedSideCount = if (exercise.limbMode == com.codex.weightliftingtracker.domain.model.LimbMode.PER_SIDE) 2 else 1,
+                    note = null,
+                )
+            },
+        )
     }
 
     override suspend fun updateSessionNotes(sessionId: Long, notes: String?) {
-        val existing = sessionDao.getSession(sessionId) ?: return
-        sessionDao.updateSession(existing.copy(notes = notes?.takeIf { it.isNotBlank() }))
+        sessionDao.setNotes(sessionId, notes?.takeIf { it.isNotBlank() })
     }
 
-    override suspend fun updateExerciseNotes(sessionExerciseId: Long, notes: String?) {
-        val existing = sessionDao.getSessionExercise(sessionExerciseId) ?: return
+    override suspend fun updateExerciseNotes(sessionExerciseId: Long, notes: String?) = database.withTransaction {
+        val existing = sessionDao.getActiveExercise(sessionExerciseId) ?: return@withTransaction
         sessionDao.updateSessionExercise(existing.copy(notes = notes?.takeIf { it.isNotBlank() }))
     }
 
-    override suspend fun updateSet(set: ActiveSessionSet) {
-        val existing = sessionDao.getSessionSet(set.id) ?: return
+    override suspend fun updateSet(set: ActiveSessionSet) = database.withTransaction {
+        val existing = sessionDao.getActiveSet(set.id) ?: return@withTransaction
         sessionDao.updateSessionSet(
             existing.copy(
-                setIndex = set.setIndex,
-                targetRepsText = set.targetRepsText,
                 externalLoadKg = set.externalLoadKg,
                 bodyweightKgSnapshot = set.bodyweightKgSnapshot,
                 actualReps = set.actualReps,
@@ -508,8 +525,8 @@ class SessionRepositoryImpl(
         )
     }
 
-    override suspend fun addSet(sessionExerciseId: Long) {
-        val exercise = sessionDao.getSessionExercise(sessionExerciseId) ?: return
+    override suspend fun addSet(sessionExerciseId: Long): Unit = database.withTransaction {
+        val exercise = sessionDao.getActiveExercise(sessionExerciseId) ?: return@withTransaction
         val nextIndex = sessionDao.getMaxSetIndex(sessionExerciseId) + 1
         sessionDao.insertSessionSets(
             listOf(
@@ -532,8 +549,8 @@ class SessionRepositoryImpl(
         )
     }
 
-    override suspend fun removeSet(setId: Long) {
-        val existing = sessionDao.getSessionSet(setId) ?: return
+    override suspend fun removeSet(setId: Long) = database.withTransaction {
+        val existing = sessionDao.getActiveSet(setId) ?: return@withTransaction
         sessionDao.deleteSessionSet(setId)
         val remaining = sessionDao.getSetsForExercise(existing.sessionExerciseId)
         remaining.forEachIndexed { index, set ->
@@ -543,28 +560,35 @@ class SessionRepositoryImpl(
         }
     }
 
-    override suspend fun copyLastSet(sessionExerciseId: Long) {
+    override suspend fun copyLastSet(sessionExerciseId: Long): Long? = database.withTransaction {
+        sessionDao.getActiveExercise(sessionExerciseId) ?: return@withTransaction null
         val sets = sessionDao.getSetsForExercise(sessionExerciseId)
-        val last = sets.lastOrNull()
-        if (last == null) {
-            addSet(sessionExerciseId)
-            return
+        val source = sets.lastOrNull { it.actualReps != null || it.actualDurationSeconds != null }
+            ?: return@withTransaction null
+        val target = sets.firstOrNull {
+            it.setIndex > source.setIndex && !it.completed && it.actualReps == null &&
+                it.actualDurationSeconds == null && it.note.isNullOrBlank() && it.rpe == null && it.rir == null &&
+                (it.externalLoadKg == null || it.externalLoadKg == source.externalLoadKg) &&
+                (it.bodyweightKgSnapshot == null || it.bodyweightKgSnapshot == source.bodyweightKgSnapshot)
         }
-        sessionDao.insertSessionSets(
-            listOf(
-                last.copy(
-                    id = 0,
-                    setIndex = last.setIndex + 1,
-                    completed = false,
-                ),
-            ),
+        val copy = source.copy(
+            id = target?.id ?: 0,
+            setIndex = target?.setIndex ?: (sets.last().setIndex + 1),
+            completed = false, rpe = null, rir = null, note = null,
         )
+        if (target == null) sessionDao.insertSessionSets(listOf(copy)).single()
+        else {
+            sessionDao.updateSessionSet(copy)
+            target.id
+        }
     }
+
+    override suspend fun abandonSession(sessionId: Long) = sessionDao.abandonSession(sessionId)
 
     override suspend fun finishSession(sessionId: Long) {
         val session = sessionDao.getSession(sessionId) ?: return
         val completedAt = System.currentTimeMillis()
-        val durationSeconds = (completedAt - session.startedAt) / 1000L
+        val durationSeconds = (completedAt - session.startedAt).coerceAtLeast(0L) / 1000L
         sessionDao.finishSession(
             sessionId = sessionId,
             status = WorkoutStatus.COMPLETED,
@@ -573,51 +597,34 @@ class SessionRepositoryImpl(
         )
     }
 
-    private suspend fun buildSession(
+    private fun buildSession(
         header: WorkoutSessionEntity,
         rows: List<com.codex.weightliftingtracker.data.local.model.SessionExerciseFlatRow>,
+        history: Map<Long, List<SessionMetricRow>>,
     ): ActiveSession {
         val grouped = rows.groupBy { it.sessionExerciseId }
         val exercises = grouped.values
             .sortedBy { it.first().sortOrder }
             .map { group ->
                 val first = group.first()
-                val previous = sessionDao.findMostRecentCompletedExercise(first.exerciseId)?.let { previousRow ->
-                    val previousSets = sessionDao.getPreviousSessionSets(previousRow.sessionExerciseId)
-                        .map {
-                            PreviousPerformanceSet(
-                                externalLoadKg = it.externalLoadKg,
-                                equipmentBaseWeightKg = previousRow.equipmentBaseWeightKg,
-                                bodyweightKgSnapshot = it.bodyweightKgSnapshot,
-                                reps = it.actualReps,
-                            )
-                        }
+                val metrics = history[first.exerciseId].orEmpty().filter {
+                    it.trackingType == first.trackingType && it.limbMode == first.limbMode
+                }
+                val previous = metrics.lastOrNull()?.let { last ->
                     PreviousPerformance(
-                        completedAt = previousRow.completedAt,
-                        sets = previousSets,
+                        completedAt = last.completedAt,
+                        sets = metrics.filter { it.sessionId == last.sessionId }.map {
+                            PreviousPerformanceSet(
+                                it.setIndex, it.equipmentName, it.limbMode,
+                                it.externalLoadKg, it.equipmentBaseWeightKg, it.bodyweightKgSnapshot,
+                                it.actualReps, it.actualDurationSeconds, it.trackingType,
+                            )
+                        },
                     )
                 }
-                val historicalMetrics = sessionDao.getExerciseMetrics(first.exerciseId)
-                val lastLoggedWeightKg = previous?.sets
-                    ?.mapNotNull {
-                        trackedWeightKg(
-                            trackingType = first.trackingType,
-                            externalLoadKg = it.externalLoadKg,
-                            equipmentBaseWeightKg = it.equipmentBaseWeightKg,
-                            bodyweightKgSnapshot = it.bodyweightKgSnapshot,
-                        )
-                    }
-                    ?.lastOrNull()
-                val maxLoggedWeightKg = historicalMetrics
-                    .mapNotNull {
-                        trackedWeightKg(
-                            trackingType = it.trackingType,
-                            externalLoadKg = it.externalLoadKg,
-                            equipmentBaseWeightKg = it.equipmentBaseWeightKg,
-                            bodyweightKgSnapshot = it.bodyweightKgSnapshot,
-                        )
-                    }
-                    .maxOrNull()
+                val weights = metrics.mapNotNull {
+                    trackedWeightKg(it.trackingType, it.externalLoadKg, it.equipmentBaseWeightKg, it.bodyweightKgSnapshot)
+                }
                 ActiveSessionExercise(
                     id = first.sessionExerciseId,
                     exerciseId = first.exerciseId,
@@ -631,8 +638,9 @@ class SessionRepositoryImpl(
                     prescribedRepText = first.prescribedRepText,
                     notes = first.sessionExerciseNotes,
                     previousPerformance = previous,
-                    lastLoggedWeightKg = lastLoggedWeightKg,
-                    maxLoggedWeightKg = maxLoggedWeightKg,
+                    lastLoggedWeightKg = weights.lastOrNull(),
+                    maxLoggedWeightKg = weights.maxOrNull(),
+                    pastBests = pastBests(metrics),
                     sets = group.filter { it.sessionSetId != null }.map { row ->
                         ActiveSessionSet(
                             id = row.sessionSetId ?: 0,
@@ -658,11 +666,10 @@ class SessionRepositoryImpl(
             focusName = header.focusName,
             startedAt = header.startedAt,
             notes = header.notes,
-            plannedExerciseCount = if (header.status == WorkoutStatus.ACTIVE && header.workoutTemplateId != null) {
-                templateDao.getTemplateExercises(header.workoutTemplateId).size
-            } else {
-                exercises.size
-            },
+            // Pre-v3 sessions have no reliable record of which exercises were added later.
+            plannedExerciseCount = header.plannedExerciseCount ?: exercises.size,
+            status = header.status,
+            completedAt = header.completedAt,
             exercises = exercises,
         )
     }
@@ -675,11 +682,9 @@ class HistoryRepositoryImpl(
     override fun observeHistory(): Flow<List<HistorySession>> =
         combine(
             sessionDao.observeCompletedHistorySessions(),
-            sessionDao.observeCompletedHistoryExerciseNames(),
             sessionDao.observeSessionMetrics(null),
             settingsRepository.settings,
-        ) { sessions, exerciseNames, metrics, settings ->
-            val namesBySession = exerciseNames.groupBy { it.sessionId }
+        ) { sessions, metrics, settings ->
             val metricsBySession = metrics.groupBy { it.sessionId }
             sessions.map { session ->
                 val sessionMetrics = metricsBySession[session.id].orEmpty()
@@ -690,7 +695,8 @@ class HistoryRepositoryImpl(
                     focusName = session.focusName,
                     completedAt = session.completedAt,
                     durationSeconds = session.durationSeconds,
-                    exerciseNames = namesBySession[session.id].orEmpty().map { it.exerciseName }.distinct(),
+                    exerciseNames = sessionMetrics.map { it.exerciseName }.distinct(),
+                    equipmentNames = sessionMetrics.mapNotNull { it.equipmentName }.distinct(),
                     totalSets = sessionMetrics.size,
                     totalVolumeKg = sessionMetrics.sumOf {
                         calculateVolumeKg(
@@ -716,9 +722,14 @@ class AnalyticsRepositoryImpl(
     override fun observeDashboard(range: AnalyticsRange): Flow<AnalyticsSnapshot> {
         val start = rangeStart(range)
         return combine(
-            sessionDao.observeSessionMetrics(start),
+            sessionDao.observeSessionMetrics(null),
             settingsRepository.settings,
-        ) { metrics, settings ->
+        ) { history, settings ->
+            val metrics = if (start == null) history else history.filter { it.completedAt >= start }
+            val progress = history.groupBy { it.exerciseId }.values
+                .mapNotNull { liftProgress(it, start) }
+                .sortedWith(compareByDescending<LiftProgress> { it.completedAt }
+                    .thenByDescending { it.latestIsRecord })
             val groupedBySession = metrics.groupBy { it.sessionId }
             val totalVolume = metrics.sumOf {
                 calculateVolumeKg(
@@ -732,7 +743,7 @@ class AnalyticsRepositoryImpl(
                 )
             }
             val topLift = metrics
-                .groupBy { it.exerciseId to it.exerciseName }
+                .groupBy { it.exerciseId }
                 .maxByOrNull { (_, rows) ->
                     rows.sumOf { row ->
                         calculateVolumeKg(
@@ -746,18 +757,18 @@ class AnalyticsRepositoryImpl(
                         )
                     }
                 }
-            val topLiftId = topLift?.key?.first
+            val topLiftId = topLift?.key
             AnalyticsSnapshot(
+                progress = progress,
                 workoutCount = groupedBySession.keys.size,
                 totalVolumeKg = totalVolume,
                 currentStreak = currentTrainingStreak(metrics.map { it.completedAt }),
-                topLiftName = topLift?.key?.second,
+                topLiftName = topLift?.value?.last()?.exerciseName,
                 workoutCountTrend = workoutCountTrend(metrics),
                 weeklyVolumeTrend = weeklyVolumeTrend(metrics, settings.includeBodyweightInVolume),
-                estimatedOneRepMaxTrend = topLiftId?.let { estimatedOneRepTrendForExercise(metrics, it) }.orEmpty(),
-                bestSetTrend = topLiftId?.let { bestSetTrendForExercise(metrics, it) }.orEmpty(),
+                topLift = progress.firstOrNull { it.exerciseId == topLiftId },
             )
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     override fun observeExerciseInsight(exerciseId: Long): Flow<ExerciseInsight?> =
@@ -769,6 +780,8 @@ class AnalyticsRepositoryImpl(
             exercise ?: return@combine null
             val history = metrics.map { row ->
                 ExerciseHistoryEntry(
+                    setId = row.setId,
+                    trackingType = row.trackingType,
                     sessionId = row.sessionId,
                     completedAt = row.completedAt,
                     exerciseName = row.exerciseName,
@@ -776,7 +789,7 @@ class AnalyticsRepositoryImpl(
                     equipmentBaseWeightKg = row.equipmentBaseWeightKg,
                     bodyweightKgSnapshot = row.bodyweightKgSnapshot,
                     actualReps = row.actualReps,
-                    actualDurationSeconds = null,
+                    actualDurationSeconds = row.actualDurationSeconds,
                     performedSideCount = row.performedSideCount,
                     volumeKg = calculateVolumeKg(
                         trackingType = row.trackingType,
@@ -787,32 +800,45 @@ class AnalyticsRepositoryImpl(
                         performedSideCount = row.performedSideCount,
                         includeBodyweight = settings.includeBodyweightInVolume,
                     ),
-                    estimatedOneRepMaxKg = estimatedOneRepMaxKg(
+                    estimatedOneRepMaxKg = if (row.isWarmup) null else estimatedOneRepMaxKg(
                         trackingType = row.trackingType,
                         externalLoadKg = row.externalLoadKg,
                         equipmentBaseWeightKg = row.equipmentBaseWeightKg,
                         bodyweightKgSnapshot = row.bodyweightKgSnapshot,
                         reps = row.actualReps,
                     ),
-                    note = null,
+                    note = row.note,
                 )
             }
+            val volumes = history.associate { it.setId to it.volumeKg }
             ExerciseInsight(
+                progress = liftProgress(metrics),
                 exercise = exercise,
                 history = history,
+                volumes = sessionTrend(metrics) { rows -> rows.sumOf { volumes.getValue(it.setId) } },
             )
-        }
+        }.flowOn(Dispatchers.Default)
 }
 
 class ExportRepositoryImpl(
-    private val context: Context,
     private val templateDao: TemplateDao,
     private val libraryDao: LibraryDao,
     private val sessionDao: SessionDao,
     private val settingsRepository: SettingsRepository,
 ) : ExportRepository {
-    override suspend fun exportJson(): ExportResult {
+    override suspend fun exportJson(): String {
         val json = JSONObject().apply {
+            put("formatVersion", 1)
+            put("bodyMetrics", JSONArray().apply {
+                sessionDao.getAllBodyMetrics().forEach { metric ->
+                    put(JSONObject().apply {
+                        put("id", metric.id)
+                        put("recordedAt", metric.recordedAt)
+                        put("bodyweightKg", metric.bodyweightKg)
+                        put("note", metric.note)
+                    })
+                }
+            })
             put(
                 "settings",
                 JSONObject().apply {
@@ -821,40 +847,10 @@ class ExportRepositoryImpl(
                     put("defaultBarWeightKg", settings.defaultBarWeightKg)
                     put("plateIncrementKg", settings.plateIncrementKg)
                     put("includeBodyweightInVolume", settings.includeBodyweightInVolume)
+                    put("restSeconds", settings.restSeconds)
                 },
             )
-            put("equipment", JSONArray().apply {
-                libraryDao.getEquipment().forEach { equipment ->
-                    put(
-                        JSONObject().apply {
-                            put("id", equipment.id)
-                            put("name", equipment.name)
-                            put("normalizedName", equipment.normalizedName)
-                            put("baseWeightKg", equipment.baseWeightKg)
-                            put("isArchived", equipment.isArchived)
-                        },
-                    )
-                }
-            })
-            put("exercises", JSONArray().apply {
-                libraryDao.getExerciseRows(includeArchived = true).forEach { exercise ->
-                    put(
-                        JSONObject().apply {
-                            put("id", exercise.id)
-                            put("name", exercise.name)
-                            put("equipmentId", exercise.equipmentId)
-                            put("equipmentName", exercise.equipmentName)
-                            put("equipmentBaseWeightKg", exercise.equipmentBaseWeightKg)
-                            put("category", exercise.category)
-                            put("isBodyweight", exercise.isBodyweight)
-                            put("isUnilateral", exercise.isUnilateral)
-                            put("trackingType", exercise.trackingType.name)
-                            put("limbMode", exercise.limbMode.name)
-                            put("isArchived", exercise.isArchived)
-                        },
-                    )
-                }
-            })
+            putLibrary(libraryDao)
             put("templates", JSONArray().apply {
                 templateDao.getAllTemplates().forEach { template ->
                     put(
@@ -880,6 +876,8 @@ class ExportRepositoryImpl(
                             put("sortOrder", exercise.sortOrder)
                             put("prescribedSets", exercise.prescribedSets)
                             put("prescribedRepText", exercise.prescribedRepText)
+                            put("prescribedMinReps", exercise.prescribedMinReps)
+                            put("prescribedMaxReps", exercise.prescribedMaxReps)
                             put("defaultWeightKg", exercise.defaultWeightKg)
                             put("notes", exercise.notes)
                         },
@@ -895,6 +893,8 @@ class ExportRepositoryImpl(
                             put("workoutName", session.workoutName)
                             put("focusName", session.focusName)
                             put("status", session.status.name)
+                            put("plannedExerciseCount", session.plannedExerciseCount)
+                            put("templateSortOrder", session.templateSortOrder)
                             put("startedAt", session.startedAt)
                             put("completedAt", session.completedAt)
                             put("durationSeconds", session.durationSeconds)
@@ -946,45 +946,28 @@ class ExportRepositoryImpl(
                 }
             })
         }
-        val file = exportFile("json")
-        file.writeText(json.toString(2))
-        return ExportResult(format = "JSON", path = file.absolutePath)
+        return json.toString(2)
     }
 
-    override suspend fun exportCsv(): ExportResult {
-        val header = "session_id,completed_at,workout_name,focus_name,exercise_name,set_index,external_load_kg,bodyweight_kg,reps,duration_seconds,rpe,rir,completed\n"
-        val builder = StringBuilder(header)
-        sessionDao.getAllSessionSets().forEachIndexed { index, set ->
-            val sessionExercise = sessionDao.getSessionExercise(set.sessionExerciseId)
-            val session = sessionExercise?.let { sessionDao.getSession(it.workoutSessionId) }
-            if (index > 0) builder.append('\n')
-            builder.append(
-                listOf(
-                    session?.id.orEmptyCsv(),
-                    session?.completedAt.orEmptyCsv(),
-                    session?.workoutName.orEmptyCsv(),
-                    session?.focusName.orEmptyCsv(),
-                    sessionExercise?.exerciseName.orEmptyCsv(),
-                    set.setIndex.toString(),
-                    set.externalLoadKg.orEmptyCsv(),
-                    set.bodyweightKgSnapshot.orEmptyCsv(),
-                    set.actualReps.orEmptyCsv(),
-                    set.actualDurationSeconds.orEmptyCsv(),
-                    set.rpe.orEmptyCsv(),
-                    set.rir.orEmptyCsv(),
-                    set.completed.toString(),
-                ).joinToString(","),
-            )
+    override suspend fun exportCsv(): String {
+        val sessions = sessionDao.getAllSessions().filter { it.status == WorkoutStatus.COMPLETED }.associateBy { it.id }
+        val lifts = sessionDao.getAllSessionExercises().associateBy { it.id }
+        return buildString {
+            appendLine("session_id,completed_at,workout_name,focus_name,exercise_name,set_index,external_load_kg,bodyweight_kg,reps,duration_seconds,rpe,rir,completed,equipment,base_kg,total_kg,sides,set_note,exercise_notes,workout_notes")
+            sessionDao.getAllSessionSets().forEach { set ->
+                if (!set.completed) return@forEach
+                val lift = lifts[set.sessionExerciseId] ?: return@forEach
+                val session = sessions[lift.workoutSessionId] ?: return@forEach
+                val total = trackedWeightKg(lift.trackingType, set.externalLoadKg, lift.equipmentBaseWeightKg, set.bodyweightKgSnapshot)
+                appendLine(listOf(
+                    session.id, session.completedAt, session.workoutName, session.focusName,
+                    lift.exerciseName, set.setIndex, set.externalLoadKg, set.bodyweightKgSnapshot,
+                    set.actualReps, set.actualDurationSeconds, set.rpe, set.rir, set.completed,
+                    lift.equipmentName, lift.equipmentBaseWeightKg, total, set.performedSideCount,
+                    set.note, lift.notes, session.notes,
+                ).joinToString(",") { it.orEmptyCsv() })
+            }
         }
-        val file = exportFile("csv")
-        file.writeText(builder.toString())
-        return ExportResult(format = "CSV", path = file.absolutePath)
-    }
-
-    private fun exportFile(extension: String): File {
-        val exportDir = File(context.filesDir, "exports").apply { mkdirs() }
-        val timestamp = exportFormatter.format(Instant.now().atZone(exportZone))
-        return File(exportDir, "weightlifting_tracker_$timestamp.$extension")
     }
 }
 

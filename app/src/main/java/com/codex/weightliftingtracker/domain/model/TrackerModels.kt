@@ -39,6 +39,7 @@ data class TemplateSummary(
     val sortOrder: Int,
     val isActive: Boolean,
     val exerciseCount: Int,
+    val isArchived: Boolean,
 )
 
 data class EquipmentItem(
@@ -140,10 +141,15 @@ data class PreviousPerformance(
 )
 
 data class PreviousPerformanceSet(
+    val setIndex: Int,
+    val equipmentName: String?,
+    val limbMode: LimbMode,
     val externalLoadKg: Double?,
     val equipmentBaseWeightKg: Double?,
     val bodyweightKgSnapshot: Double?,
     val reps: Int?,
+    val seconds: Int?,
+    val trackingType: TrackingType,
 )
 
 data class ActiveSessionSet(
@@ -162,6 +168,12 @@ data class ActiveSessionSet(
     val note: String?,
 )
 
+fun ActiveSessionSet.canComplete(type: TrackingType, barKg: Double?): Boolean = when (type) {
+    TrackingType.DURATION -> (actualDurationSeconds ?: 0) > 0
+    TrackingType.WEIGHT_REPS -> (actualReps ?: 0) > 0 && (externalLoadKg != null || barKg != null)
+    TrackingType.REPS_ONLY, TrackingType.BODYWEIGHT_LOAD -> (actualReps ?: 0) > 0
+}
+
 data class ActiveSessionExercise(
     val id: Long,
     val exerciseId: Long,
@@ -178,6 +190,7 @@ data class ActiveSessionExercise(
     val lastLoggedWeightKg: Double?,
     val maxLoggedWeightKg: Double?,
     val sets: List<ActiveSessionSet>,
+    val pastBests: Map<BestMetric, BestSet> = emptyMap(),
 )
 
 data class ActiveSession(
@@ -187,6 +200,8 @@ data class ActiveSession(
     val startedAt: Long,
     val notes: String?,
     val plannedExerciseCount: Int,
+    val status: WorkoutStatus,
+    val completedAt: Long?,
     val exercises: List<ActiveSessionExercise>,
 )
 
@@ -198,11 +213,14 @@ data class HistorySession(
     val completedAt: Long,
     val durationSeconds: Long?,
     val exerciseNames: List<String>,
+    val equipmentNames: List<String>,
     val totalSets: Int,
     val totalVolumeKg: Double,
 )
 
 data class ExerciseHistoryEntry(
+    val setId: Long,
+    val trackingType: TrackingType,
     val sessionId: Long,
     val completedAt: Long,
     val exerciseName: String,
@@ -217,9 +235,29 @@ data class ExerciseHistoryEntry(
     val note: String?,
 )
 
+enum class BestMetric { TOTAL_KG, ADDED_KG, REPS, SECONDS }
+
+data class BestSet(val metric: BestMetric, val value: Double, val reps: Int? = null)
+
+data class LiftProgress(
+    val exerciseId: Long,
+    val name: String,
+    val completedAt: Long,
+    val latest: BestSet,
+    val previous: BestSet?,
+    val best: BestSet,
+    val latestIsRecord: Boolean,
+    val atBest: Boolean,
+    val recordSetIds: Set<Long>,
+    val trend: List<ChartPoint>,
+    val estimates: List<ChartPoint>,
+)
+
 data class ExerciseInsight(
+    val progress: LiftProgress?,
     val exercise: ExerciseItem,
     val history: List<ExerciseHistoryEntry>,
+    val volumes: List<ChartPoint>,
 )
 
 data class ChartPoint(
@@ -228,14 +266,14 @@ data class ChartPoint(
 )
 
 data class AnalyticsSnapshot(
+    val progress: List<LiftProgress>,
     val workoutCount: Int,
     val totalVolumeKg: Double,
     val currentStreak: Int,
     val topLiftName: String?,
     val workoutCountTrend: List<ChartPoint>,
     val weeklyVolumeTrend: List<ChartPoint>,
-    val estimatedOneRepMaxTrend: List<ChartPoint>,
-    val bestSetTrend: List<ChartPoint>,
+    val topLift: LiftProgress?,
 )
 
 data class SettingsState(
@@ -243,9 +281,7 @@ data class SettingsState(
     val defaultBarWeightKg: Double = 20.41165665,
     val plateIncrementKg: Double = 2.26796185,
     val includeBodyweightInVolume: Boolean = true,
-)
-
-data class ExportResult(
-    val format: String,
-    val path: String,
+    val focusedExerciseId: Long? = null,
+    val restSeconds: Int = 0,
+    val rest: RestPeriod? = null,
 )

@@ -28,20 +28,23 @@ import com.codex.weightliftingtracker.domain.usecase.SaveExerciseToLibraryUseCas
 import com.codex.weightliftingtracker.domain.usecase.SeedStarterProgramUseCase
 import com.codex.weightliftingtracker.domain.usecase.StartWorkoutSessionUseCase
 import com.codex.weightliftingtracker.settings.PreferenceStorage
+import com.codex.weightliftingtracker.export.LibraryBackup
 
-class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
-
+class AppContainer(
+    context: Context,
     val database: TrackerDatabase = Room.databaseBuilder(
-        appContext,
+        context.applicationContext,
         TrackerDatabase::class.java,
         "weightlifting-tracker.db",
-    ).fallbackToDestructiveMigration().build()
+    ).addMigrations(TrackerDatabase.from1, TrackerDatabase.from2).build(),
+    val settingsRepository: SettingsRepository = PreferenceStorage(context.applicationContext),
+) {
+    private val appContext = context.applicationContext
 
-    val settingsRepository: SettingsRepository = PreferenceStorage(appContext)
-    val templateRepository: TemplateRepository = TemplateRepositoryImpl(database.templateDao())
+    val templateRepository: TemplateRepository = TemplateRepositoryImpl(database)
     val equipmentRepository: EquipmentRepository = EquipmentRepositoryImpl(database.libraryDao())
     val exerciseRepository: ExerciseRepository = ExerciseRepositoryImpl(database.libraryDao())
+    val libraryBackup = LibraryBackup(database, equipmentRepository, exerciseRepository)
     val sessionRepository: SessionRepository = SessionRepositoryImpl(
         database = database,
         libraryDao = database.libraryDao(),
@@ -58,7 +61,6 @@ class AppContainer(context: Context) {
         settingsRepository = settingsRepository,
     )
     val exportRepository: ExportRepository = ExportRepositoryImpl(
-        context = appContext,
         templateDao = database.templateDao(),
         libraryDao = database.libraryDao(),
         sessionDao = database.sessionDao(),

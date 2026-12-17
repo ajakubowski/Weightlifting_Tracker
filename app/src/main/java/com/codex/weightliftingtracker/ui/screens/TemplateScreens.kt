@@ -1,5 +1,11 @@
 package com.codex.weightliftingtracker.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,7 +18,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.runtime.rememberCoroutineScope
+import com.codex.weightliftingtracker.domain.model.TrackingType
+import com.codex.weightliftingtracker.ui.components.ConfirmAction
+import com.codex.weightliftingtracker.ui.components.NumericField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -23,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -33,16 +44,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.codex.weightliftingtracker.di.AppContainer
-import com.codex.weightliftingtracker.domain.model.EquipmentDraft
-import com.codex.weightliftingtracker.domain.model.EquipmentItem
-import com.codex.weightliftingtracker.domain.model.ExerciseDraft
 import com.codex.weightliftingtracker.domain.model.ExerciseItem
 import com.codex.weightliftingtracker.domain.model.TemplateDetail
 import com.codex.weightliftingtracker.domain.model.TemplateDraft
 import com.codex.weightliftingtracker.domain.model.TemplateExerciseDraft
 import com.codex.weightliftingtracker.ui.components.EmptyState
-import com.codex.weightliftingtracker.ui.components.EquipmentEditorDialog
-import com.codex.weightliftingtracker.ui.components.ExerciseEditorDialog
 import com.codex.weightliftingtracker.ui.components.ExercisePickerDialog
 import com.codex.weightliftingtracker.ui.components.LabeledValueRow
 import com.codex.weightliftingtracker.ui.components.SectionHeader
@@ -53,11 +59,10 @@ import com.codex.weightliftingtracker.ui.components.unitLabel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class TemplateDetailViewModel(
@@ -67,7 +72,8 @@ class TemplateDetailViewModel(
     val template = container.templateRepository.observeTemplateDetail(templateId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    suspend fun startWorkout(): Long = container.startWorkoutSessionUseCase(templateId)
+    val active = container.database.sessionDao().observeActiveSession()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     suspend fun duplicate() = container.templateRepository.duplicateTemplate(templateId)
     suspend fun archive(archived: Boolean) = container.templateRepository.archiveTemplate(templateId, archived)
     suspend fun delete() = container.templateRepository.deleteTemplate(templateId)
@@ -87,10 +93,23 @@ fun TemplateDetailScreen(
         factory = viewModelFactory { initializer { TemplateDetailViewModel(container, templateId) } },
     )
     val template by vm.template.collectAsState()
+    val active by vm.active.collectAsState()
+    val scope = rememberCoroutineScope()
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting) {
+        ConfirmAction("Delete this template?", "Saved workouts will stay in History. Archive instead if you might use this plan again.",
+            "Delete", { deleting = false }) {
+            deleting = false
+            scope.launch(Dispatchers.Main.immediate) {
+                vm.delete()
+                onDone()
+            }
+        }
+    }
     val settings by container.settingsRepository.settings.collectAsState(initial = com.codex.weightliftingtracker.domain.model.SettingsState())
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -100,39 +119,22 @@ fun TemplateDetailScreen(
                 subtitle = template?.focusName ?: "Loading...",
             )
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    vm.viewModelScope.launch {
-                        onStart(vm.startWorkout())
-                    }
-                }) { Text("Start workout") }
-                TextButton(onClick = { onEdit(templateId) }) { Text("Edit") }
-                TextButton(onClick = {
-                    vm.viewModelScope.launch { vm.duplicate() }
-                }) { Text("Duplicate") }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = {
-                    vm.viewModelScope.launch {
-                        vm.archive(true)
-                        onDone()
-                    }
-                }) { Text("Archive") }
-                TextButton(onClick = {
-                    vm.viewModelScope.launch {
-                        vm.delete()
-                        onDone()
-                    }
-                }) { Text("Delete") }
-            }
-        }
         val detail = template
         if (detail == null) {
             item { EmptyState("Loading template", "Pulling the latest template details from storage.") }
         } else {
+            item {
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onStart(templateId) },
+                    enabled = active != null || detail.exercises.isNotEmpty(),
+                ) { Text(active?.let { "Resume ${it.workoutName}" } ?: "Start workout") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { onEdit(templateId) }) { Text("Edit plan") }
+                    TextButton(onClick = { scope.launch(Dispatchers.Main.immediate) { onEdit(vm.duplicate()) } }) { Text("Duplicate") }
+                }
+                if (detail.exercises.isEmpty()) Text("Edit the plan to add an exercise before starting.")
+            }
             itemsIndexed(detail.exercises, key = { _, item -> item.templateExerciseId }) { index, exercise ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(
@@ -154,6 +156,12 @@ fun TemplateDetailScreen(
                     }
                 }
             }
+            item {
+                Row {
+                    TextButton(onClick = { scope.launch(Dispatchers.Main.immediate) { vm.archive(true); onDone() } }) { Text("Archive") }
+                    TextButton(onClick = { deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+            }
         }
     }
 }
@@ -161,20 +169,42 @@ fun TemplateDetailScreen(
 class TemplateEditorViewModel(
     private val container: AppContainer,
     templateId: Long?,
+    sourceSessionId: Long?,
 ) : ViewModel() {
     private val draftState = MutableStateFlow(TemplateDraft(id = templateId))
 
+    var original by mutableStateOf(if (templateId == null && sourceSessionId == null) draftState.value else null)
+        private set
     val draft: StateFlow<TemplateDraft> = draftState
-    val exerciseLibrary = container.exerciseRepository.observeExercises(includeArchived = false)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val equipmentLibrary = container.equipmentRepository.observeEquipment()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
-        if (templateId != null) {
+        if (sourceSessionId != null) {
+            viewModelScope.launch {
+                val source = container.sessionRepository.observeSession(sourceSessionId).first() ?: return@launch
+                val library = container.exerciseRepository.observeExercises(includeArchived = true).first().associateBy { it.id }
+                val exercises = source.exercises.mapNotNull { lift ->
+                    val sets = lift.sets.count { it.completed }
+                    if (sets == 0) return@mapNotNull null
+                    val item = library[lift.exerciseId] ?: return@mapNotNull null
+                    val target = when {
+                        item.trackingType == lift.trackingType -> lift.prescribedRepText
+                        item.trackingType == TrackingType.DURATION -> "30 sec"
+                        else -> "8-10"
+                    }
+                    TemplateExerciseDraft(
+                        exerciseId = item.id, exerciseName = item.name, equipmentName = item.equipmentName,
+                        equipmentBaseWeightKg = item.equipmentBaseWeightKg, trackingType = item.trackingType,
+                        limbMode = item.limbMode, prescribedSets = sets, prescribedRepText = target,
+                    )
+                }
+                draftState.value = TemplateDraft(name = "${source.workoutName} copy", focusName = source.focusName, exercises = exercises)
+                original = draftState.value
+            }
+        } else if (templateId != null) {
             viewModelScope.launch {
                 container.templateRepository.observeTemplateDetail(templateId).filterNotNull().first().let { detail ->
                     draftState.value = detail.toDraft()
+                    original = draftState.value
                 }
             }
         }
@@ -194,7 +224,7 @@ class TemplateEditorViewModel(
                 trackingType = exercise.trackingType,
                 limbMode = exercise.limbMode,
                 prescribedSets = 3,
-                prescribedRepText = "8-10",
+                prescribedRepText = if (exercise.trackingType == TrackingType.DURATION) "30 sec" else "8-10",
             ),
         )
     }
@@ -224,96 +254,89 @@ class TemplateEditorViewModel(
     }
 
     suspend fun saveTemplate(): Long = container.templateRepository.saveTemplate(draftState.value)
-    suspend fun saveExercise(draft: ExerciseDraft): Long = container.saveExerciseToLibraryUseCase(draft)
-    suspend fun saveEquipment(draft: EquipmentDraft): Long = container.saveEquipmentToLibraryUseCase(draft)
 }
 
 @Composable
 fun TemplateEditorScreen(
     container: AppContainer,
     templateId: Long?,
+    sourceSessionId: Long? = null,
     onDone: (Long?) -> Unit,
 ) {
     val vm: TemplateEditorViewModel = viewModel(
         key = "template-editor-${templateId ?: "new"}",
-        factory = viewModelFactory { initializer { TemplateEditorViewModel(container, templateId) } },
+        factory = viewModelFactory { initializer { TemplateEditorViewModel(container, templateId, sourceSessionId) } },
     )
     val draft by vm.draft.collectAsState()
-    val exercises by vm.exerciseLibrary.collectAsState()
-    val equipment by vm.equipmentLibrary.collectAsState()
     val settings by container.settingsRepository.settings.collectAsState(initial = com.codex.weightliftingtracker.domain.model.SettingsState())
-    var showExercisePicker by remember { mutableStateOf(false) }
-    var showExerciseDialog by remember { mutableStateOf(false) }
-    var showEquipmentDialog by remember { mutableStateOf(false) }
-
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    if (failed) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { failed = false },
+            title = { Text("Could not save template") },
+            text = { Text("Your draft is still open. Check storage and try again.") },
+            confirmButton = { TextButton(onClick = { failed = false }) { Text("Keep editing") } },
+        )
+    }
+    var confirmClose by remember { mutableStateOf(false) }
+    val close = {
+        if (!saving) {
+            if (vm.original != null && draft != vm.original) confirmClose = true else onDone(null)
+        }
+    }
+    BackHandler { close() }
+    if (confirmClose) {
+        ConfirmAction("Discard template edits?", "Unsaved changes to this plan will be lost. New library items are already saved.",
+            "Discard", { confirmClose = false }) {
+            confirmClose = false
+            onDone(null)
+        }
+    }
+    if (vm.original == null) {
+        Text("Loading template...")
+        return
+    }
+    val valid = draft.name.isNotBlank() && draft.exercises.isNotEmpty() &&
+        draft.exercises.all { it.prescribedSets in 1..99 && it.prescribedRepText.isNotBlank() }
+    val scope = rememberCoroutineScope()
+    val save = {
+        saving = true
+        scope.launch(Dispatchers.Main.immediate) {
+            val id = try {
+                vm.saveTemplate()
+            } catch (error: android.database.SQLException) {
+                saving = false
+                failed = true
+                return@launch
+            }
+            onDone(id)
+        }
+        Unit
+    }
+    var showExercisePicker by rememberSaveable { mutableStateOf(false) }
     if (showExercisePicker) {
-        ExercisePickerDialog(
-            exercises = exercises,
-            onDismiss = { showExercisePicker = false },
-            onPick = {
-                vm.addExercise(it)
-                showExercisePicker = false
-            },
-            onCreateNew = {
-                showExercisePicker = false
-                showExerciseDialog = true
-            },
-        )
-    }
-
-    if (showExerciseDialog) {
-        ExerciseEditorDialog(
-            equipmentItems = equipment.filterNot { it.isArchived },
-            onDismiss = { showExerciseDialog = false },
-            onSave = { exerciseDraft ->
-                vm.viewModelScope.launch {
-                    val id = vm.saveExercise(exerciseDraft)
-                    val selectedEquipment = equipment.firstOrNull { it.id == exerciseDraft.equipmentId }?.name
-                    vm.addExercise(
-                        ExerciseItem(
-                            id = id,
-                            name = exerciseDraft.name,
-                            equipmentId = exerciseDraft.equipmentId,
-                            equipmentName = selectedEquipment,
-                            equipmentBaseWeightKg = equipment.firstOrNull { it.id == exerciseDraft.equipmentId }?.baseWeightKg,
-                            category = exerciseDraft.category,
-                            isBodyweight = exerciseDraft.isBodyweight,
-                            isUnilateral = exerciseDraft.isUnilateral,
-                            trackingType = exerciseDraft.trackingType,
-                            limbMode = exerciseDraft.limbMode,
-                            isArchived = false,
-                        ),
-                    )
-                    showExerciseDialog = false
-                }
-            },
-            onCreateEquipment = { showEquipmentDialog = true },
-        )
-    }
-
-    if (showEquipmentDialog) {
-        EquipmentEditorDialog(
-            unitPreference = settings.unitPreference,
-            onDismiss = { showEquipmentDialog = false },
-            onSave = { equipmentDraft ->
-                vm.viewModelScope.launch {
-                    vm.saveEquipment(equipmentDraft)
-                    showEquipmentDialog = false
-                }
-            },
-        )
+        ExercisePickerDialog(container, onDismiss = { showExercisePicker = false }) { picked ->
+            picked.forEach(vm::addExercise)
+            showExercisePicker = false
+        }
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            SectionHeader(
-                title = if (templateId == null) "New template" else "Edit template",
-                subtitle = "Build reusable day plans from your exercise library.",
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                SectionHeader(title = if (templateId == null) "New template" else "Edit template")
+            }
+        }
+        if (sourceSessionId != null) {
+            item {
+                Text("Uses completed set counts, original targets and today's library. Review the plan and give it a name. Workout notes and weights stay in History.")
+            }
         }
         item {
             OutlinedTextField(
@@ -351,11 +374,7 @@ fun TemplateEditorScreen(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { showExercisePicker = true }) { Text("Add exercise") }
-                TextButton(onClick = {
-                    vm.viewModelScope.launch {
-                        onDone(vm.saveTemplate())
-                    }
-                }) { Text("Save template") }
+                TextButton(enabled = valid && !saving, onClick = save) { Text("Save template") }
             }
         }
         if (draft.exercises.isEmpty()) {
@@ -385,33 +404,31 @@ fun TemplateEditorScreen(
                             Text(text = equipmentText, style = MaterialTheme.typography.bodySmall)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = exercise.prescribedSets.toString(),
-                                onValueChange = { value ->
-                                    vm.updateExercise(index) {
-                                        copy(prescribedSets = value.toIntOrNull() ?: prescribedSets)
-                                    }
-                                },
-                                label = { Text("Sets") },
-                                modifier = Modifier.weight(1f),
-                            )
+                            NumericField(
+                                value = exercise.prescribedSets.takeIf { it > 0 }?.toString().orEmpty(),
+                                label = "Sets", modifier = Modifier.weight(1f),
+                            ) { value ->
+                                vm.updateExercise(index) { copy(prescribedSets = value.toIntOrNull() ?: 0) }
+                            }
                             OutlinedTextField(
                                 value = exercise.prescribedRepText,
                                 onValueChange = { value ->
-                                    vm.updateExercise(index) { copy(prescribedRepText = value) }
+                                    vm.updateExercise(index) { copy(prescribedRepText = value, prescribedMinReps = null, prescribedMaxReps = null) }
                                 },
-                                label = { Text("Rep target") },
+                                label = { Text(if (exercise.trackingType == TrackingType.DURATION) "Time target" else "Rep target") },
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        OutlinedTextField(
-                            value = formatWeightInput(exercise.defaultWeightKg, settings.unitPreference),
-                            onValueChange = { value ->
+                        if (exercise.trackingType == TrackingType.WEIGHT_REPS || exercise.trackingType == TrackingType.BODYWEIGHT_LOAD) {
+                            NumericField(
+                                value = formatWeightInput(exercise.defaultWeightKg, settings.unitPreference),
+                                label = "Default load (${unitLabel(settings.unitPreference)})",
+                                modifier = Modifier.fillMaxWidth(), decimal = true,
+                                signed = exercise.trackingType == TrackingType.BODYWEIGHT_LOAD,
+                            ) { value ->
                                 vm.updateExercise(index) { copy(defaultWeightKg = parseWeightInput(value, settings.unitPreference)) }
-                            },
-                            label = { Text("Default load (${unitLabel(settings.unitPreference)})") },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                            }
+                        }
                         OutlinedTextField(
                             value = exercise.notes.orEmpty(),
                             onValueChange = { value ->
@@ -421,12 +438,17 @@ fun TemplateEditorScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { vm.moveExercise(index, -1) }) { Text("Move up") }
-                            TextButton(onClick = { vm.moveExercise(index, 1) }) { Text("Move down") }
+                            TextButton(enabled = index > 0, onClick = { vm.moveExercise(index, -1) }) { Text("Up") }
+                            TextButton(enabled = index < draft.exercises.lastIndex, onClick = { vm.moveExercise(index, 1) }) { Text("Down") }
                             TextButton(onClick = { vm.removeExercise(index) }) { Text("Remove") }
                         }
                     }
                 }
+            }
+            item {
+                if (!valid) Text("Enter a name, 1 to 99 sets and a target for each exercise.")
+                TextButton(onClick = { showExercisePicker = true }) { Text("Add exercise") }
+                Button(modifier = Modifier.fillMaxWidth(), enabled = valid && !saving, onClick = save) { Text("Save template") }
             }
         }
     }

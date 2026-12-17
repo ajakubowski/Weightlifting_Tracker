@@ -1,6 +1,17 @@
 package com.codex.weightliftingtracker.ui.navigation
 
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Analytics
@@ -15,11 +26,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -38,7 +54,6 @@ import com.codex.weightliftingtracker.ui.screens.SettingsScreen
 import com.codex.weightliftingtracker.ui.screens.TemplateDetailScreen
 import com.codex.weightliftingtracker.ui.screens.TemplateEditorScreen
 import com.codex.weightliftingtracker.ui.screens.TodayPlanScreen
-import kotlinx.coroutines.launch
 
 private data class BottomDestination(
     val route: String,
@@ -60,9 +75,27 @@ fun TrackerApp(container: AppContainer) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
+    val route = currentDestination?.route
+    val narrow = LocalConfiguration.current.screenWidthDp < 360
+    val section = when (route?.substringBefore('/')) {
+        "template" -> "Day plan"
+        "exercise" -> "Exercise history"
+        "session" -> "Workout history"
+        else -> null
+    }
     Scaffold(
+        topBar = {
+            if (section != null) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { navController.popBackStack() }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                    }
+                    Text(section)
+                }
+            }
+        },
         bottomBar = {
-            NavigationBar {
+            if (bottomDestinations.any { it.route == route }) NavigationBar {
                 bottomDestinations.forEach { destination ->
                     val selected = currentDestination?.hierarchy?.any { it.route == destination.route } == true
                     NavigationBarItem(
@@ -75,7 +108,7 @@ fun TrackerApp(container: AppContainer) {
                             }
                         },
                         icon = destination.icon,
-                        label = { Text(destination.label) },
+                        label = { Text(destination.label, fontSize = if (narrow) 11.sp else 12.sp) },
                     )
                 }
             }
@@ -84,14 +117,14 @@ fun TrackerApp(container: AppContainer) {
         NavHost(
             navController = navController,
             startDestination = "today",
-            modifier = Modifier.padding(padding),
+            modifier = Modifier.padding(padding).consumeWindowInsets(padding),
         ) {
             composable("today") {
                 TodayPlanScreen(
                     container = container,
                     onOpenTemplate = { navController.navigate("template/$it") },
-                    onResumeSession = { navController.navigate("workout/$it") },
-                    onStartTemplate = { navController.navigate("start-template/$it") },
+                    onResumeSession = { navController.navigate("workout/$it") { launchSingleTop = true } },
+                    onStartTemplate = { navController.navigate("start-template/$it") { launchSingleTop = true } },
                     onCreateTemplate = { navController.navigate("template-new") },
                 )
             }
@@ -122,7 +155,7 @@ fun TrackerApp(container: AppContainer) {
                     templateId = backStackEntry.arguments?.getLong("templateId") ?: 0L,
                     onEdit = { navController.navigate("template-edit/$it") },
                     onOpenExercise = { navController.navigate("exercise/$it") },
-                    onStart = { navController.navigate("workout/$it") },
+                    onStart = { navController.navigate("start-template/$it") { launchSingleTop = true } },
                     onDone = { navController.popBackStack() },
                 )
             }
@@ -133,12 +166,7 @@ fun TrackerApp(container: AppContainer) {
                 TemplateEditorScreen(
                     container = container,
                     templateId = backStackEntry.arguments?.getLong("templateId"),
-                    onDone = { templateId ->
-                        navController.popBackStack()
-                        if (templateId != null) {
-                            navController.navigate("template/$templateId")
-                        }
-                    },
+                    onDone = { navController.popBackStack() },
                 )
             }
             composable("template-new") {
@@ -157,9 +185,25 @@ fun TrackerApp(container: AppContainer) {
                 route = "session/{sessionId}",
                 arguments = listOf(navArgument("sessionId") { type = NavType.LongType }),
             ) { backStackEntry ->
+                val sessionId = backStackEntry.arguments?.getLong("sessionId") ?: 0L
                 SessionDetailScreen(
                     container = container,
-                    sessionId = backStackEntry.arguments?.getLong("sessionId") ?: 0L,
+                    sessionId = sessionId,
+                    onMakeTemplate = { navController.navigate("session-template/$sessionId") },
+                )
+            }
+            composable(
+                route = "session-template/{sessionId}",
+                arguments = listOf(navArgument("sessionId") { type = NavType.LongType }),
+            ) { entry ->
+                TemplateEditorScreen(
+                    container = container,
+                    templateId = null,
+                    sourceSessionId = entry.arguments?.getLong("sessionId"),
+                    onDone = { id ->
+                        if (id == null) navController.popBackStack()
+                        else navController.navigate("template/$id") { popUpTo(entry.destination.id) { inclusive = true } }
+                    },
                 )
             }
             composable(
@@ -170,7 +214,8 @@ fun TrackerApp(container: AppContainer) {
                     container = container,
                     sessionId = backStackEntry.arguments?.getLong("sessionId") ?: 0L,
                     onOpenExercise = { navController.navigate("exercise/$it") },
-                    onFinished = { navController.popBackStack() },
+                    onBack = { navController.popBackStack() },
+                    onFinished = { navController.popBackStack("today", inclusive = false) },
                 )
             }
             composable(
@@ -178,52 +223,37 @@ fun TrackerApp(container: AppContainer) {
                 arguments = listOf(navArgument("templateId") { type = NavType.LongType }),
             ) { backStackEntry ->
                 val templateId = backStackEntry.arguments?.getLong("templateId") ?: 0L
-                StartTemplateLauncher(
-                    container = container,
-                    templateId = templateId,
-                    onStarted = { sessionId ->
-                        navController.popBackStack()
-                        navController.navigate("workout/$sessionId")
-                    },
-                )
+                var failed by remember { mutableStateOf(false) }
+                if (failed) {
+                    AlertDialog(
+                        onDismissRequest = { navController.popBackStack() },
+                        title = { Text("Could not start workout") },
+                        text = { Text("Check that the plan still has exercises and your device has space, then try again.") },
+                        confirmButton = { TextButton(onClick = { navController.popBackStack() }) { Text("Back") } },
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    LaunchedEffect(templateId) {
+                        val id = try {
+                            container.startWorkoutSessionUseCase(templateId)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (e: Exception) {
+                            failed = true
+                            return@LaunchedEffect
+                        }
+                        withContext(Dispatchers.Main.immediate) {
+                            // The user may have already pressed Back while Room was starting the session.
+                            if (navController.currentBackStackEntry === backStackEntry) {
+                                navController.navigate("workout/$id") {
+                                    popUpTo(backStackEntry.destination.id) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
-
-@Composable
-private fun StartTemplateLauncher(
-    container: AppContainer,
-    templateId: Long,
-    onStarted: (Long) -> Unit,
-) {
-    val vm: StartTemplateViewModel = appViewModel("start-template-$templateId") {
-        StartTemplateViewModel(container, templateId)
-    }
-    vm.startedSessionId?.let(onStarted)
-}
-
-class StartTemplateViewModel(
-    private val container: AppContainer,
-    private val templateId: Long,
-) : ViewModel() {
-    var startedSessionId: Long? = null
-        private set
-
-    init {
-        viewModelScope.launch {
-            startedSessionId = container.startWorkoutSessionUseCase(templateId)
-        }
-    }
-}
-
-@Composable
-inline fun <reified VM : ViewModel> appViewModel(
-    key: String,
-    crossinline creator: () -> VM,
-): VM = viewModel(
-    key = key,
-    factory = viewModelFactory {
-        initializer { creator() }
-    },
-)

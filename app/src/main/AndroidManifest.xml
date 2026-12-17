@@ -12,6 +12,7 @@
         android:theme="@style/Theme.WeightliftingTracker">
         <activity
             android:name=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:theme="@style/Theme.WeightliftingTracker">
             <intent-filter>

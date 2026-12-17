@@ -27,7 +27,7 @@ fun LineChartCard(
     data: List<ChartPoint>,
     modifier: Modifier = Modifier,
 ) {
-    ChartCard(title = title, modifier = modifier) {
+    ChartCard(title = title, data = data, modifier = modifier) {
         SimpleLineChart(data = data)
     }
 }
@@ -38,7 +38,7 @@ fun BarChartCard(
     data: List<ChartPoint>,
     modifier: Modifier = Modifier,
 ) {
-    ChartCard(title = title, modifier = modifier) {
+    ChartCard(title = title, data = data, modifier = modifier) {
         SimpleBarChart(data = data)
     }
 }
@@ -46,6 +46,7 @@ fun BarChartCard(
 @Composable
 private fun ChartCard(
     title: String,
+    data: List<ChartPoint>,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -58,6 +59,12 @@ private fun ChartCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (data.isNotEmpty()) {
+                val number = java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }
+                val latest = number.format(data.last().value)
+                val peak = number.format(data.maxOf { it.value })
+                Text("Latest $latest  •  Peak $peak", style = MaterialTheme.typography.bodyMedium)
+            }
             content()
         }
     }
@@ -75,12 +82,12 @@ private fun SimpleLineChart(data: List<ChartPoint>) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(160.dp),
+                .height(132.dp).padding(4.dp),
         ) {
             val xStep = if (data.size == 1) size.width else size.width / (data.size - 1)
             val path = Path()
             data.forEachIndexed { index, point ->
-                val x = index * xStep
+                val x = if (data.size == 1) size.width / 2 else index * xStep
                 val y = size.height - (point.value / maxValue) * size.height
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 drawCircle(
@@ -97,7 +104,7 @@ private fun SimpleLineChart(data: List<ChartPoint>) {
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(text = data.first().label, style = MaterialTheme.typography.labelSmall)
-            Text(text = data.last().label, style = MaterialTheme.typography.labelSmall)
+            if (data.size > 1) Text(text = data.last().label, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -114,12 +121,12 @@ private fun SimpleBarChart(data: List<ChartPoint>) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(160.dp),
+                .height(132.dp).padding(4.dp),
         ) {
-            val gap = 16f
-            val barWidth = (size.width - gap * (data.size + 1)) / data.size
+            val slot = size.width / data.size
+            val barWidth = minOf(48.dp.toPx(), slot * 0.78f)
             data.forEachIndexed { index, point ->
-                val left = gap + index * (barWidth + gap)
+                val left = index * slot + (slot - barWidth) / 2
                 val barHeight = (point.value / maxValue) * size.height
                 drawRoundRect(
                     color = secondary,
@@ -131,7 +138,7 @@ private fun SimpleBarChart(data: List<ChartPoint>) {
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(text = data.first().label, style = MaterialTheme.typography.labelSmall)
-            Text(text = data.last().label, style = MaterialTheme.typography.labelSmall)
+            if (data.size > 1) Text(text = data.last().label, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

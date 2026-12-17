@@ -11,6 +11,7 @@ data class TemplateSummaryRow(
     val sortOrder: Int,
     val isActive: Boolean,
     val exerciseCount: Int,
+    val isArchived: Boolean,
 )
 
 data class TemplateExerciseRow(
@@ -77,12 +78,6 @@ data class SessionExerciseFlatRow(
     val setNote: String?,
 )
 
-data class PreviousSessionExerciseRow(
-    val sessionExerciseId: Long,
-    val completedAt: Long,
-    val equipmentBaseWeightKg: Double?,
-)
-
 data class HistorySessionRow(
     val id: Long,
     val workoutTemplateId: Long?,
@@ -92,12 +87,14 @@ data class HistorySessionRow(
     val durationSeconds: Long?,
 )
 
-data class HistoryExerciseNameRow(
-    val sessionId: Long,
-    val exerciseName: String,
-)
-
 data class SessionMetricRow(
+    val isWarmup: Boolean,
+    val setIndex: Int,
+    val limbMode: LimbMode,
+    val equipmentName: String?,
+    val setId: Long,
+    val actualDurationSeconds: Int?,
+    val note: String?,
     val sessionId: Long,
     val completedAt: Long,
     val focusName: String,
